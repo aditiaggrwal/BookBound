@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { bookTags, books, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
-import { buildLands, landBridges, type MapBookInput } from '@bookbound/shared'
+import { buildLands, landLinks, type MapBookInput } from '@bookbound/shared'
 
 export async function readMap(db: Database, userId: string) {
   const library = await db
@@ -11,7 +11,7 @@ export async function readMap(db: Database, userId: string) {
   const readIds = library.filter((entry) => entry.shelf === 'read').map((entry) => entry.bookId)
   const unreadIds = library.filter((entry) => entry.shelf === 'to-read').map((entry) => entry.bookId)
   const ratings = new Map(library.map((entry) => [entry.bookId, entry.rating]))
-  if (readIds.length === 0) return { libraryCount: 0, placedCount: 0, lands: [], forming: [], bridges: [] }
+  if (readIds.length === 0) return { libraryCount: 0, placedCount: 0, lands: [], forming: [], links: [] }
   const ids = [...readIds, ...unreadIds]
   const bookRows = await db.select().from(books).where(inArray(books.id, ids))
   const tagRows = await db
@@ -41,7 +41,7 @@ export async function readMap(db: Database, userId: string) {
     placedCount: lands.reduce((sum, land) => sum + land.books.length, 0),
     lands,
     forming,
-    bridges: landBridges(
+    links: landLinks(
       readBooks,
       unreadBooks,
       lands.map((land) => ({ id: land.id, name: land.name, bookIds: land.books.map((book) => book.bookId) })),

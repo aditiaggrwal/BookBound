@@ -6,8 +6,8 @@
   --color-ink: #0c1424;
   --color-raised: #121b2e;
   --color-card: #17233a;
-  --color-cream: #f6efe2;
-  --color-muted: #d5cbe2;
+  --color-cream: #eef3f7;
+  --color-muted: #9aabbc;
   --color-amber: #e2a85a;
   --color-amber-deep: #c48b3c;
   --color-line: #e2a85a59;
@@ -60,8 +60,84 @@ select {
   }
 }
 
+.island-lights {
+  mix-blend-mode: screen;
+  opacity: 0.08;
+  filter: saturate(1.15) brightness(1.05);
+  animation: lamp-flicker 7s ease-in-out infinite;
+}
+
+.fog-roll {
+  position: absolute;
+  left: -18%;
+  right: -18%;
+  bottom: 6%;
+  height: 42%;
+  background:
+    radial-gradient(ellipse 42% 80% at 30% 70%, rgba(226, 232, 240, 0.55), transparent 70%),
+    radial-gradient(ellipse 55% 90% at 72% 60%, rgba(198, 208, 222, 0.42), transparent 72%);
+  filter: blur(7px);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: fog-roll 26s ease-in-out infinite;
+}
+
+.fog-roll-south {
+  animation-delay: -12s;
+  animation-direction: reverse;
+}
+
+.ship-float {
+  opacity: 0.42;
+  filter: blur(0.6px) saturate(0.5) brightness(0.72);
+  animation: ship-float 90s ease-in-out infinite;
+}
+
+@keyframes lamp-flicker {
+  0%,
+  100% {
+    opacity: 0.05;
+  }
+  45% {
+    opacity: 0.12;
+  }
+  62% {
+    opacity: 0.07;
+  }
+  78% {
+    opacity: 0.11;
+  }
+}
+
+@keyframes fog-roll {
+  0% {
+    transform: translate3d(22%, 18%, 0);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(-10%, -22%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ship-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(6px, -1px, 0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .skeleton {
+  .skeleton,
+  .island-lights,
+  .fog-roll,
+  .ship-float {
     animation: none;
   }
 }

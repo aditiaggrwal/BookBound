@@ -1,6 +1,6 @@
 export { authorListed, authorsMatch, catalogTitle, cleanIsbn, normalizeAuthor, normalizeTitle, titlesMatch, tokenOverlap } from './text'
-export { buildLands, landBridges } from './map'
-export type { LandBridge, MapBookInput, MapLand, MapMember, MapTag } from './map'
+export { buildLands, landLinks, visiblePaths } from './map'
+export type { LandLink, LinkBook, MapBookInput, MapLand, MapMember, MapTag } from './map'
 export {
   coerceCandidate,
   coerceParsedBook,

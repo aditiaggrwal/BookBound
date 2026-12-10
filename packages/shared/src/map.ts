@@ -106,91 +106,260 @@ export function buildLands(books: MapBookInput[]): { lands: MapLand[]; forming: 
   return { lands, forming }
 }
 
-export type LandBridge = {
-  fromLandId: string
-  fromLand: string
-  nextLandId: string
-  nextLand: string
-  locked: boolean
+export type LinkBook = {
   bookId: string
   title: string
   authors: string[]
   coverUrl: string | null
   phrase: string
-  reason: string
+  unread: boolean
 }
 
-export function landBridges(
+export type LandLink = {
+  id: string
+  fromLandId: string
+  fromLand: string
+  toLandId: string
+  toLand: string
+  unknown: boolean
+  bookCount: number
+  books: LinkBook[]
+}
+
+const LINK_BOOKS = 12
+const VISIBLE_PATHS = 3
+const MIN_VISIBLE_BOOKS = 2
+
+export function visiblePaths(links: LandLink[], landId: string): LandLink[] {
+  const touching = links
+    .filter((link) => !link.unknown && (link.fromLandId === landId || link.toLandId === landId))
+    .sort((a, b) => b.bookCount - a.bookCount || otherLand(a, landId).localeCompare(otherLand(b, landId)))
+  const strong = touching.filter((link) => link.bookCount >= MIN_VISIBLE_BOOKS)
+  const chosen = (strong.length > 0 ? strong : touching).slice(0, VISIBLE_PATHS)
+  const unknown = links.filter((link) => link.unknown && link.fromLandId === landId)
+  return [...chosen, ...unknown]
+}
+
+function otherLand(link: LandLink, landId: string) {
+  return link.fromLandId === landId ? link.toLand : link.fromLand
+}
+
+export function landLinks(
   readBooks: MapBookInput[],
   unreadBooks: MapBookInput[],
   lands: Array<{ id: string; name: string; bookIds: string[] }>,
-): LandBridge[] {
-  const formed = new Set(lands.map((land) => land.name))
-  const byId = new Map(readBooks.map((book) => [book.id, book]))
-  const used = new Map<string, number>()
-  const bridges: LandBridge[] = []
+): LandLink[] {
+  const formed = new Map(lands.map((land) => [land.id, land]))
+  const members = new Map(lands.map((land) => [land.id, new Set(land.bookIds)]))
+  const phrases = new Map<string, Map<string, number>>()
   for (const land of lands) {
-    const phraseBooks = new Map<string, number>()
-    for (const bookId of land.bookIds) {
-      const book = byId.get(bookId)
-      if (!book || book.thin) continue
-      for (const phrase of new Set(realTags(book).map((tag) => tag.phrase))) {
-        phraseBooks.set(phrase, (phraseBooks.get(phrase) ?? 0) + 1)
-      }
+    const counts = new Map<string, number>()
+    for (const book of readBooks) {
+      if (!members.get(land.id)?.has(book.id) || book.thin) continue
+      for (const tag of realTags(book)) counts.set(tag.phrase, (counts.get(tag.phrase) ?? 0) + 1)
     }
-    const bestByTheme = new Map<string, { score: number; bridge: LandBridge }>()
-    for (const unread of unreadBooks) {
-      if (unread.thin) continue
-      const next = moodLand(unread)
-      const nextLand = next ? LANDS.find((item) => item.name === next) : undefined
-      if (!next || !nextLand || next === land.name) continue
-      const seen = new Set<string>()
-      for (const tag of realTags(unread)) {
-        if (seen.has(tag.phrase)) continue
-        seen.add(tag.phrase)
-        const shared = phraseBooks.get(tag.phrase) ?? 0
-        if (shared === 0) continue
-        const locked = !formed.has(next)
-        const axisBoost = tag.axis === 'idea' ? 4 : tag.axis === 'atmosphere' ? 2 : 0
-        const tie = tag.axis === 'style' ? 1 / shared : Math.min(shared, 4) * 0.25
-        const score = (locked ? 10 : 0) + axisBoost + tie
-        const bridge: LandBridge = {
-          fromLandId: land.id,
-          fromLand: land.name,
-          nextLandId: nextLand.id,
-          nextLand: next,
-          locked,
-          bookId: unread.id,
-          title: unread.title,
-          authors: unread.authors,
-          coverUrl: unread.coverUrl,
-          phrase: tag.phrase,
-          reason: landBridgeReason(locked, unread.title, land.name, next, tag.phrase),
-        }
-        const current = bestByTheme.get(next)
-        if (!current || score > current.score || (score === current.score && bridge.title < current.bridge.title)) {
-          bestByTheme.set(next, { score, bridge })
-        }
-      }
-    }
-    let chosen: { score: number; bridge: LandBridge } | null = null
-    for (const option of bestByTheme.values()) {
-      const score = option.score - (used.get(option.bridge.nextLand) ?? 0) * 6
-      if (!chosen || score > chosen.score || (score === chosen.score && option.bridge.title < chosen.bridge.title)) {
-        chosen = { score, bridge: option.bridge }
-      }
-    }
-    if (!chosen) continue
-    bridges.push(chosen.bridge)
-    used.set(chosen.bridge.nextLand, (used.get(chosen.bridge.nextLand) ?? 0) + 1)
+    phrases.set(land.id, counts)
   }
-  return bridges
+  const unreadIds = new Set(unreadBooks.map((book) => book.id))
+  const byPair = new Map<string, { from: (typeof lands)[number]; to: (typeof lands)[number]; books: LinkBook[] }>()
+  const seen = new Set<string>()
+  for (const book of [...readBooks, ...unreadBooks]) {
+    if (book.thin || seen.has(book.id)) continue
+    seen.add(book.id)
+    const hits = atmosphereHits(book).filter((hit) => formed.has(hit.id))
+    for (let i = 0; i < hits.length; i++) {
+      for (let j = i + 1; j < hits.length; j++) {
+        const [from, to] = [hits[i], hits[j]].sort((a, b) => a.id.localeCompare(b.id))
+        const key = `${from.id}:${to.id}`
+        const entry = byPair.get(key) ?? { from: formed.get(from.id)!, to: formed.get(to.id)!, books: [] }
+        entry.books.push(linkBook(book, `${from.phrase} · ${to.phrase}`, unreadIds.has(book.id)))
+        byPair.set(key, entry)
+      }
+    }
+  }
+
+  const links: LandLink[] = [...byPair.values()].map((entry) => {
+    const books = entry.books.sort(byTitle)
+    return {
+      id: `${entry.from.id}:${entry.to.id}`,
+      fromLandId: entry.from.id,
+      fromLand: entry.from.name,
+      toLandId: entry.to.id,
+      toLand: entry.to.name,
+      unknown: false,
+      bookCount: books.length,
+      books: books.slice(0, LINK_BOOKS),
+    }
+  })
+
+  let branch: { score: number; title: string; from: (typeof lands)[number]; to: { id: string; name: string }; book: LinkBook } | null = null
+  for (const book of unreadBooks) {
+    if (book.thin) continue
+    const nextName = moodLand(book)
+    const next = nextName ? LANDS.find((land) => land.name === nextName) : undefined
+    if (!next || formed.has(next.id)) continue
+    let best: { score: number; land: (typeof lands)[number]; phrase: string } | null = null
+    for (const land of lands) {
+      const shared = sharedWith(book, phrases.get(land.id) ?? new Map())
+      const onLand = members.get(land.id)?.has(book.id) || atmosphereHits(book).some((hit) => hit.id === land.id)
+      if (!shared && !onLand) continue
+      const score = (onLand ? 8 : 0) + (shared?.score ?? 0)
+      if (!best || score > best.score) {
+        best = { score, land, phrase: shared?.phrase ?? atmosphereHits(book).find((hit) => hit.id === land.id)?.phrase ?? '' }
+      }
+    }
+    if (!best || best.score <= 0) continue
+    if (!branch || best.score > branch.score || (best.score === branch.score && book.title < branch.title)) {
+      branch = { score: best.score, title: book.title, from: best.land, to: next, book: linkBook(book, best.phrase, true) }
+    }
+  }
+  const unknown: LandLink[] = []
+  if (branch) {
+    const more = unreadBooks
+      .filter((book) => !book.thin && book.id !== branch.book.bookId && moodLand(book) === branch.to.name)
+      .filter((book) => members.get(branch.from.id)?.has(book.id) || atmosphereHits(book).some((hit) => hit.id === branch.from.id) || sharedWith(book, phrases.get(branch.from.id) ?? new Map()))
+      .map((book) => linkBook(book, sharedWith(book, phrases.get(branch.from.id) ?? new Map())?.phrase ?? '', true))
+    const books = [branch.book, ...more].sort(byTitle)
+    unknown.push({
+      id: `unknown:${branch.from.id}:${branch.to.id}`,
+      fromLandId: branch.from.id,
+      fromLand: branch.from.name,
+      toLandId: branch.to.id,
+      toLand: branch.to.name,
+      unknown: true,
+      bookCount: books.length,
+      books: books.slice(0, LINK_BOOKS),
+    })
+  }
+  for (const shore of discoveryShores(unreadBooks, formed, phrases, lands)) {
+    if (unknown.length >= 2) break
+    unknown.push(shore)
+  }
+  links.push(...unknown)
+
+  return links.sort((a, b) => a.fromLand.localeCompare(b.fromLand) || a.toLand.localeCompare(b.toLand))
 }
 
-function landBridgeReason(locked: boolean, title: string, fromLand: string, nextLand: string, phrase: string): string {
-  const quoted = `“${phrase}”`
-  if (locked) return `Read ${title} to unlock ${nextLand}. It shares ${quoted} with ${fromLand}.`
-  return `Read ${title} to cross from ${fromLand} into ${nextLand}. It shares ${quoted} with this island.`
+const MIN_SHORE_BOOKS = 4
+const LAND_WORDS = new Set<string>(LANDS.flatMap((land) => [...land.words]))
+const SHORE_STOP = new Set([
+  'about', 'after', 'again', 'along', 'around', 'being', 'clear', 'could', 'deep', 'dark', 'emotional', 'every',
+  'feeling', 'great', 'heavy', 'human', 'light', 'never', 'other', 'people', 'perspective', 'quiet', 'reality',
+  'sense', 'social', 'still', 'story', 'tense', 'tension', 'their', 'there', 'these', 'those', 'under', 'weight',
+  'where', 'which', 'while', 'world', 'would',
+])
+
+function discoveryShores(
+  unreadBooks: MapBookInput[],
+  formed: Map<string, { id: string; name: string; bookIds: string[] }>,
+  phrases: Map<string, Map<string, number>>,
+  lands: Array<{ id: string; name: string; bookIds: string[] }>,
+): LandLink[] {
+  if (lands.length === 0) return []
+  const candidates = unreadBooks.filter((book) => !book.thin && offIsland(book, formed))
+  const byWord = new Map<string, MapBookInput[]>()
+  for (const book of candidates) {
+    for (const word of shoreWords(book)) {
+      const list = byWord.get(word) ?? []
+      list.push(book)
+      byWord.set(word, list)
+    }
+  }
+  const ranked = [...byWord.entries()]
+    .filter(([, books]) => books.length >= MIN_SHORE_BOOKS)
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+  const shores: LandLink[] = []
+  const used = new Set<string>()
+  for (const [word, grouped] of ranked) {
+    if (shores.length >= 2) break
+    const fresh = grouped.filter((book) => !used.has(book.id))
+    if (fresh.length < MIN_SHORE_BOOKS) continue
+    for (const book of fresh) used.add(book.id)
+    const from = departure(fresh, phrases, lands)
+    const books = fresh.map((book) => linkBook(book, phraseWith(book, word), true)).sort(byTitle)
+    shores.push({
+      id: `unknown:${from.id}:${word}`,
+      fromLandId: from.id,
+      fromLand: from.name,
+      toLandId: word,
+      toLand: word.charAt(0).toUpperCase() + word.slice(1),
+      unknown: true,
+      bookCount: books.length,
+      books: books.slice(0, LINK_BOOKS),
+    })
+  }
+  return shores
+}
+
+function offIsland(book: MapBookInput, formed: Map<string, { id: string }>): boolean {
+  const atmosphere = realTags(book).filter((tag) => tag.axis === 'atmosphere')
+  if (atmosphere.length === 0) return false
+  return atmosphereHits(book).every((hit) => !formed.has(hit.id))
+}
+
+function shoreWords(book: MapBookInput): string[] {
+  const words = new Set<string>()
+  for (const tag of realTags(book)) {
+    if (tag.axis !== 'atmosphere') continue
+    for (const word of tag.phrase.toLowerCase().split(/\s+/)) {
+      if (word.length < 6 || SHORE_STOP.has(word) || LAND_WORDS.has(word)) continue
+      words.add(word)
+    }
+  }
+  return [...words]
+}
+
+function phraseWith(book: MapBookInput, word: string): string {
+  return realTags(book).find((tag) => tag.axis === 'atmosphere' && tag.phrase.toLowerCase().split(/\s+/).includes(word))?.phrase ?? ''
+}
+
+function departure(
+  books: MapBookInput[],
+  phrases: Map<string, Map<string, number>>,
+  lands: Array<{ id: string; name: string; bookIds: string[] }>,
+): { id: string; name: string } {
+  let best: { land: { id: string; name: string }; score: number } | null = null
+  for (const land of lands) {
+    const score = books.reduce((sum, book) => sum + (sharedWith(book, phrases.get(land.id) ?? new Map())?.score ?? 0), 0)
+    if (!best || score > best.score || (score === best.score && land.name.localeCompare(best.land.name) < 0)) best = { land, score }
+  }
+  return best?.land ?? lands[0]
+}
+
+function atmosphereHits(book: MapBookInput): Array<{ id: string; name: string; phrase: string }> {
+  const hits: Array<{ id: string; name: string; phrase: string }> = []
+  const seen = new Set<string>()
+  for (const tag of realTags(book)) {
+    if (tag.axis !== 'atmosphere') continue
+    const land = landFor(tag.phrase)
+    if (!land || seen.has(land.id)) continue
+    seen.add(land.id)
+    hits.push({ id: land.id, name: land.name, phrase: tag.phrase })
+  }
+  return hits
+}
+
+function sharedWith(book: MapBookInput, counts: Map<string, number>): { phrase: string; score: number } | null {
+  let best: { phrase: string; score: number } | null = null
+  const seen = new Set<string>()
+  for (const tag of realTags(book)) {
+    if (tag.axis === 'style' || seen.has(tag.phrase)) continue
+    seen.add(tag.phrase)
+    const count = counts.get(tag.phrase) ?? 0
+    if (count === 0) continue
+    const score = (tag.axis === 'idea' ? 4 : 2) + Math.min(count, 4) * 0.25
+    if (!best || score > best.score) best = { phrase: tag.phrase, score }
+  }
+  return best
+}
+
+function linkBook(book: MapBookInput, phrase: string, unread: boolean): LinkBook {
+  return { bookId: book.id, title: book.title, authors: book.authors, coverUrl: book.coverUrl, phrase, unread }
+}
+
+function byTitle(a: LinkBook, b: LinkBook) {
+  if (a.unread !== b.unread) return a.unread ? 1 : -1
+  return a.title.localeCompare(b.title)
 }
 
 function realTags(book: MapBookInput): MapTag[] {

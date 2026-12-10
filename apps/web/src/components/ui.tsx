@@ -1,33 +1,70 @@
 import { useState, type ReactNode } from 'react'
-import { Link, NavLink, Outlet } from 'react-router'
+import { Link, NavLink, Outlet, useLocation } from 'react-router'
 
 export function Shell() {
+  const onMap = useLocation().pathname === '/map'
   return (
-    <div className="min-h-screen">
+    <div className="flex h-screen bg-ink">
       <a href="#content" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-full focus:bg-amber focus:px-4 focus:py-2 focus:text-ink">
         Skip to content
       </a>
-      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 gap-y-3 px-5 py-5">
-        <Link to="/" className="flex items-center gap-3 text-cream no-underline">
-          <Compass />
-          <span>
-            <span className="block font-serif text-xl leading-none">BookBound</span>
-            <span className="mt-1 block font-serif text-sm italic text-muted">Every book leads somewhere.</span>
-          </span>
-        </Link>
-        <nav className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-          <NavLink to="/map" className="text-muted no-underline hover:text-cream">
-            Map
-          </NavLink>
-          <NavLink to="/library" className="text-muted no-underline hover:text-cream">
-            Library
-          </NavLink>
-        </nav>
-      </header>
-      <main id="content" className="mx-auto max-w-6xl px-5 pb-16">
-        <Outlet />
-      </main>
+      <aside className="flex w-[4.75rem] shrink-0 flex-col items-center gap-1 border-r border-white/5 bg-[#0b1220] px-2 py-4">
+        <SideLink to="/map" label="Map">
+          <MapIcon />
+        </SideLink>
+        <SideLink to="/library" label="Library">
+          <LibraryIcon />
+        </SideLink>
+      </aside>
+      <div className={`relative flex min-w-0 flex-1 flex-col ${onMap ? 'overflow-hidden' : 'overflow-auto'}`}>
+        <header className={`z-40 flex items-center px-7 py-5 ${onMap ? 'pointer-events-none absolute inset-x-0 top-0' : ''}`}>
+          <Link to="/" className="pointer-events-auto flex items-center gap-3 text-white no-underline">
+            <Compass />
+            <span>
+              <span className="block font-serif text-[1.65rem] font-medium leading-none tracking-tight">BookBound</span>
+              <span className="mt-1.5 block font-serif text-[0.82rem] italic leading-none text-[#b7c3d0]">Every book leads somewhere.</span>
+            </span>
+          </Link>
+        </header>
+        <main id="content" className={onMap ? 'relative min-h-0 flex-1' : 'mx-auto w-full max-w-6xl px-6 pb-16'}>
+          <Outlet />
+        </main>
+      </div>
     </div>
+  )
+}
+
+function SideLink({ to, label, children }: { to: string; label: string; children: ReactNode }) {
+  return (
+    <NavLink
+      to={to}
+      className={({ isActive }) =>
+        `flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2.5 text-[11px] no-underline ${
+          isActive ? 'bg-white/10 text-cream' : 'text-muted hover:bg-white/5 hover:text-cream'
+        }`
+      }
+    >
+      {children}
+      {label}
+    </NavLink>
+  )
+}
+
+function MapIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M4 6.5 9 4l6 2.5L20 4v13.5L15 20l-6-2.5L4 20V6.5Z" />
+      <path d="M9 4v13.5M15 6.5V20" />
+    </svg>
+  )
+}
+
+function LibraryIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
+      <path d="M5 5.5h9.5A2.5 2.5 0 0 1 17 8v11H7.5A2.5 2.5 0 0 0 5 16.5v-11Z" />
+      <path d="M17 8h2.2A1.8 1.8 0 0 1 21 9.8V19H8" />
+    </svg>
   )
 }
 
