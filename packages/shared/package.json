@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./catalog": "./src/catalog.ts",
-    "./env": "./src/env.ts"
+    "./env": "./src/env.ts",
+    "./llm": "./src/llm.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

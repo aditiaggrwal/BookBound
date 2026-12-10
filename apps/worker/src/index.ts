@@ -3,7 +3,7 @@ import { createDb, enrichmentJobs } from '@bookbound/db'
 import { eq } from 'drizzle-orm'
 import { loadEnv } from '@bookbound/shared/env'
 import { enrichBook } from './enrichment/enrich'
-import { resolveMode } from './enrichment/llm'
+import { resolveMode } from '@bookbound/shared/llm'
 
 loadEnv(import.meta.url)
 

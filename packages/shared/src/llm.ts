@@ -25,12 +25,12 @@ export function resolveMode(): LlmMode {
   return 'fixture'
 }
 
-async function postJson(url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
+async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs = 45_000): Promise<unknown> {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (!response.ok) {
     const detail = (await response.text()).slice(0, 240)
@@ -39,8 +39,9 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
   return response.json()
 }
 
-export async function completeJson(system: string, user: string): Promise<string> {
+export async function completeJson(system: string, user: string, options: { timeoutMs?: number } = {}): Promise<string> {
   const mode = resolveMode()
+  const timeoutMs = options.timeoutMs ?? 45_000
   if (mode === 'openai') {
     const payload = await postJson(
       'https://api.openai.com/v1/chat/completions',
@@ -54,9 +55,10 @@ export async function completeJson(system: string, user: string): Promise<string
           { role: 'user', content: user },
         ],
       },
+      timeoutMs,
     )
     const text = (payload as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content
-    if (!text) throw new Error('The language model returned an empty tag set.')
+    if (!text) throw new Error('The language model returned an empty reply.')
     return text
   }
   if (mode === 'gemini') {
@@ -69,10 +71,11 @@ export async function completeJson(system: string, user: string): Promise<string
         contents: [{ role: 'user', parts: [{ text: user }] }],
         generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
       },
+      timeoutMs,
     )
     const parts = (payload as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates?.[0]?.content?.parts ?? []
     const text = parts.map((part) => part.text).filter(Boolean).join('\n')
-    if (!text) throw new Error('The language model returned an empty tag set.')
+    if (!text) throw new Error('The language model returned an empty reply.')
     return text
   }
   const payload = await postJson(
@@ -88,13 +91,14 @@ export async function completeJson(system: string, user: string): Promise<string
       system,
       messages: [{ role: 'user', content: user }],
     },
+    timeoutMs,
   )
   const blocks = (payload as { content?: Array<{ type?: string; text?: string }> }).content ?? []
   const text = blocks
     .filter((block) => block.type === 'text' && block.text)
     .map((block) => block.text)
     .join('\n')
-  if (!text) throw new Error('The language model returned an empty tag set.')
+  if (!text) throw new Error('The language model returned an empty reply.')
   return text
 }
 

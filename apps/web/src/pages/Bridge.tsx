@@ -1,0 +1,318 @@
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
+import type { BridgeConnection, BridgeView } from '@bookbound/shared'
+import { Button, Card, Cover, Notice, SkeletonRows } from '../components/ui'
+import { api, ApiError } from '../lib/api'
+
+type Anchor = { bookId: string; title: string; authors: string[]; coverUrl: string | null; rating: number | null }
+type Generated = { bridge: BridgeView | null; message?: string }
+
+const AXIS_LABEL: Record<BridgeConnection['axis'], string> = { atmosphere: 'Atmosphere', style: 'Style', idea: 'Idea' }
+
+const STATUS_LABEL: Record<BridgeView['status'], string> = {
+  waiting: 'Waiting',
+  viewed: 'Viewed',
+  saved: 'Saved',
+  crossed: 'Crossed',
+  dismissed: 'Not for me',
+}
+
+function message(caught: unknown, fallback: string) {
+  return caught instanceof ApiError ? caught.message : fallback
+}
+
+export function BridgePage() {
+  const { id } = useParams()
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const skip = ((location.state as { skip?: string[] } | null)?.skip ?? []) as string[]
+  const anchorParam = params.get('anchor')
+
+  const [bridge, setBridge] = useState<BridgeView | null>(null)
+  const [anchors, setAnchors] = useState<Anchor[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [historyKey, setHistoryKey] = useState(0)
+
+  useEffect(() => {
+    void api<{ anchors: Anchor[] }>('/api/bridges/anchors')
+      .then((body) => setAnchors(body.anchors))
+      .catch(() => setAnchors([]))
+  }, [])
+
+  async function generate(anchorBookId: string | undefined, nextSkip: string[]) {
+    setBusy(true)
+    setError(null)
+    setNote(null)
+    try {
+      const body = await api<Generated>('/api/bridges', { method: 'POST', body: JSON.stringify({ anchorBookId, skip: nextSkip }) })
+      if (!body.bridge) {
+        setNote(body.message ?? 'No bridge could be built from that book yet.')
+        return
+      }
+      navigate(`/bridge/${body.bridge.id}`, { replace: Boolean(anchorParam), state: { skip: nextSkip } })
+    } catch (caught) {
+      setError(message(caught, 'The bridge could not be built.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (id) {
+      setBridge(null)
+      setError(null)
+      void api<{ bridge: BridgeView }>(`/api/bridges/${id}`)
+        .then((body) => setBridge(body.bridge))
+        .catch((caught) => setError(message(caught, 'That bridge could not be opened.')))
+      return
+    }
+    setBridge(null)
+    if (anchorParam) void generate(anchorParam, [])
+  }, [id, anchorParam])
+
+  async function act(action: 'save' | 'dismiss') {
+    if (!bridge) return
+    setBusy(true)
+    setError(null)
+    try {
+      const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/${action}`, { method: 'POST' })
+      setBridge(body.bridge)
+      setHistoryKey((key) => key + 1)
+      if (action === 'dismiss') setNote(`${bridge.target.title} will not be suggested again.`)
+    } catch (caught) {
+      setError(message(caught, 'That did not save. Try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="pt-2">
+      <h1 className="font-serif text-4xl">Bridges</h1>
+      <p className="mt-3 max-w-2xl text-muted">A bridge starts from a book you loved and leads to one you have not read, with the reason they connect.</p>
+
+      <AnchorPicker
+        anchors={anchors}
+        current={bridge?.anchor.bookId ?? anchorParam ?? ''}
+        busy={busy}
+        onPick={(anchorBookId) => void generate(anchorBookId, [])}
+        onSurprise={() => void generate(undefined, [])}
+      />
+
+      <div className="mt-6 space-y-4">
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        {note ? <Notice>{note}</Notice> : null}
+        {busy && !bridge ? <SkeletonRows /> : null}
+        {id && !bridge && !error ? <SkeletonRows /> : null}
+        {bridge ? (
+          <BridgeCard
+            bridge={bridge}
+            busy={busy}
+            onSave={() => void act('save')}
+            onDismiss={() => void act('dismiss')}
+            onAnother={() => void generate(bridge.anchor.bookId, [...skip, bridge.target.bookId])}
+          />
+        ) : null}
+      </div>
+
+      <History key={historyKey} anchors={anchors ?? []} currentId={bridge?.id ?? null} />
+    </div>
+  )
+}
+
+function AnchorPicker({
+  anchors,
+  current,
+  busy,
+  onPick,
+  onSurprise,
+}: {
+  anchors: Anchor[] | null
+  current: string
+  busy: boolean
+  onPick: (bookId: string) => void
+  onSurprise: () => void
+}) {
+  if (anchors === null) return null
+  if (anchors.length === 0) {
+    return (
+      <Card className="mt-6">
+        <p>Bridges start from books you rated 4 or 5 stars. Rate a few in your library once their tags are ready.</p>
+        <Link to="/library" className="mt-3 inline-block text-amber">
+          Go to your library
+        </Link>
+      </Card>
+    )
+  }
+  return (
+    <div className="mt-6 flex flex-wrap items-end gap-3">
+      <label className="flex flex-col gap-1 text-sm text-muted">
+        Start from
+        <select
+          value={anchors.some((anchor) => anchor.bookId === current) ? current : ''}
+          disabled={busy}
+          onChange={(event) => event.target.value && onPick(event.target.value)}
+          className="min-h-11 min-w-[18rem] rounded-full border border-line bg-raised px-4 text-cream"
+        >
+          <option value="">Choose a book you loved</option>
+          {anchors.map((anchor) => (
+            <option key={anchor.bookId} value={anchor.bookId}>
+              {anchor.title} · {anchor.rating}★
+            </option>
+          ))}
+        </select>
+      </label>
+      <Button tone="quiet" onClick={onSurprise} disabled={busy}>
+        Pick one of my five-star books
+      </Button>
+    </div>
+  )
+}
+
+function BridgeCard({
+  bridge,
+  busy,
+  onSave,
+  onDismiss,
+  onAnother,
+}: {
+  bridge: BridgeView
+  busy: boolean
+  onSave: () => void
+  onDismiss: () => void
+  onAnother: () => void
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const saved = bridge.status === 'saved' || bridge.status === 'crossed'
+  return (
+    <Card>
+      {bridge.looser ? <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">A looser link</p> : null}
+      <div className="grid gap-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
+        <End label="You loved" end={bridge.anchor} />
+        <span className="hidden font-serif text-3xl text-amber sm:block" aria-hidden="true">
+          →
+        </span>
+        <End label={bridge.target.onShelf ? 'Leads to, from your to-read shelf' : 'Leads to'} end={bridge.target} />
+      </div>
+
+      <ul className="mt-5 flex flex-wrap gap-2" aria-label="Connections">
+        {bridge.connections.map((connection) => (
+          <li key={`${connection.axis}:${connection.targetPhrase}`} className="rounded-full border border-line px-3 py-1 text-xs">
+            <span className="text-[#93a3b5]">{AXIS_LABEL[connection.axis]} · </span>
+            <span className="text-cream">{connection.targetPhrase}</span>
+          </li>
+        ))}
+      </ul>
+
+      <p className="mt-4 max-w-2xl font-serif text-lg leading-relaxed text-cream">{bridge.explanation}</p>
+
+      {expanded ? (
+        <div className="mt-4 space-y-3 rounded-2xl border border-line p-4">
+          {bridge.connections.map((connection) => (
+            <div key={`${connection.axis}:${connection.anchorPhrase}`}>
+              <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">{AXIS_LABEL[connection.axis]}</p>
+              <p className="mt-1 text-sm">
+                <span className="text-cream">{bridge.anchor.title}: </span>
+                <span className="text-amber">{connection.anchorPhrase}</span>
+                <span className="text-muted"> — “{connection.anchorEvidence}”</span>
+              </p>
+              <p className="mt-1 text-sm">
+                <span className="text-cream">{bridge.target.title}: </span>
+                <span className="text-amber">{connection.targetPhrase}</span>
+                <span className="text-muted"> — “{connection.targetEvidence}”</span>
+              </p>
+            </div>
+          ))}
+          <p className="text-xs text-muted">Evidence is quoted from each book's published description or subject headings.</p>
+        </div>
+      ) : null}
+
+      <div className="mt-5 flex flex-wrap gap-3">
+        <Button onClick={onSave} disabled={busy || saved || bridge.status === 'dismissed'}>
+          {saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this bridge' : 'Add to TBR'}
+        </Button>
+        <Button tone="quiet" onClick={onAnother} disabled={busy}>
+          Try another bridge
+        </Button>
+        <Button tone="quiet" onClick={() => setExpanded((value) => !value)}>
+          {expanded ? 'Hide connection' : 'View connection'}
+        </Button>
+        {!saved && bridge.status !== 'dismissed' ? (
+          <Button tone="quiet" onClick={onDismiss} disabled={busy}>
+            Not for me
+          </Button>
+        ) : null}
+      </div>
+    </Card>
+  )
+}
+
+function End({ label, end }: { label: string; end: BridgeView['anchor'] }) {
+  return (
+    <div className="flex gap-4">
+      <Cover url={end.coverUrl} title={end.title} />
+      <div className="min-w-0">
+        <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">{label}</p>
+        <p className="mt-1 font-serif text-xl leading-tight text-white">{end.title}</p>
+        <p className="text-sm text-muted">{end.authors.join(', ')}</p>
+        <p className="mt-1 text-sm text-muted">
+          {end.rating ? `${end.rating}★` : null}
+          {end.rating && end.land ? ' · ' : null}
+          {end.land ? `${end.land}` : null}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string | null }) {
+  const [filter, setFilter] = useState('')
+  const [rows, setRows] = useState<BridgeView[] | null>(null)
+
+  useEffect(() => {
+    void api<{ bridges: BridgeView[] }>(`/api/bridges${filter ? `?anchor=${encodeURIComponent(filter)}` : ''}`)
+      .then((body) => setRows(body.bridges))
+      .catch(() => setRows([]))
+  }, [filter, currentId])
+
+  if (!rows || (rows.length === 0 && !filter)) return null
+  return (
+    <section className="mt-12">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h2 className="font-serif text-2xl">Your bridges</h2>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          From
+          <select value={filter} onChange={(event) => setFilter(event.target.value)} className="min-h-10 rounded-full border border-line bg-raised px-3 text-cream">
+            <option value="">Every book</option>
+            {anchors.map((anchor) => (
+              <option key={anchor.bookId} value={anchor.bookId}>
+                {anchor.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {rows.length === 0 ? <p className="mt-4 text-sm text-muted">No bridges from that book yet.</p> : null}
+      <ul className="mt-4 divide-y divide-white/5">
+        {rows.map((row) => (
+          <li key={row.id}>
+            <Link
+              to={`/bridge/${row.id}`}
+              className={`flex flex-wrap items-baseline justify-between gap-2 py-3 no-underline ${row.id === currentId ? 'text-amber' : 'text-cream hover:text-amber'}`}
+            >
+              <span>
+                <span className="font-serif text-lg">{row.anchor.title}</span>
+                <span className="text-muted"> → </span>
+                <span className="font-serif text-lg">{row.target.title}</span>
+              </span>
+              <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{STATUS_LABEL[row.status]}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

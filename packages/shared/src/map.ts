@@ -19,6 +19,10 @@ const PLACEHOLDER_PHRASES = new Set([
   'choice and consequence',
 ])
 
+export function isPlaceholderPhrase(phrase: string): boolean {
+  return PLACEHOLDER_PHRASES.has(phrase)
+}
+
 const LANDS = [
   { id: 'longing', name: 'Longing', words: ['longing', 'wistful', 'nostalgia', 'nostalgic', 'bittersweet', 'melancholy', 'yearning'] },
   { id: 'romance', name: 'Romance', words: ['romantic', 'romance', 'intimacy', 'intimate'] },
@@ -64,31 +68,56 @@ export type MapLand = {
   books: MapMember[]
 }
 
-export function buildLands(books: MapBookInput[]): { lands: MapLand[]; forming: MapMember[] } {
-  const grouped = new Map<string, MapMember[]>()
-  const forming: MapMember[] = []
-
-  for (const book of books) {
-    const real = book.tags
-      .filter((tag) => tag.usable !== false && !PLACEHOLDER_PHRASES.has(tag.phrase))
-      .sort((a, b) => atmosphereFirst(a.axis, b.axis) || b.confidence - a.confidence)
-    if (real.length === 0) continue
-    const atmosphere = real.filter((tag) => tag.axis === 'atmosphere')
-    const placed = atmosphere.map((tag) => ({ tag, land: landFor(tag.phrase) })).find((item) => item.land)
-    const member: MapMember = {
+function placeBook(book: MapBookInput): { member: MapMember; landId: string | null } | null {
+  const real = book.tags
+    .filter((tag) => tag.usable !== false && !PLACEHOLDER_PHRASES.has(tag.phrase))
+    .sort((a, b) => atmosphereFirst(a.axis, b.axis) || b.confidence - a.confidence)
+  if (real.length === 0) return null
+  const atmosphere = real.filter((tag) => tag.axis === 'atmosphere')
+  const placed = atmosphere.map((tag) => ({ tag, land: landFor(tag.phrase) })).find((item) => item.land)
+  return {
+    member: {
       bookId: book.id,
       title: book.title,
       authors: book.authors,
       coverUrl: book.coverUrl,
       phrase: placed?.tag.phrase ?? atmosphere[0]?.phrase ?? real[0].phrase,
-    }
-    if (!placed?.land) {
-      forming.push(member)
+    },
+    landId: placed?.land?.id ?? null,
+  }
+}
+
+// Unread books sit on the land their strongest mood belongs to, the same rule read books follow. They make that
+// land misty; they never change its read count.
+export function placeUnread(books: MapBookInput[], landIds: Iterable<string>): Map<string, MapMember[]> {
+  const formed = new Set(landIds)
+  const out = new Map<string, MapMember[]>()
+  for (const book of books) {
+    if (book.thin) continue
+    const placed = placeBook(book)
+    if (!placed?.landId || !formed.has(placed.landId)) continue
+    const list = out.get(placed.landId) ?? []
+    list.push(placed.member)
+    out.set(placed.landId, list)
+  }
+  for (const list of out.values()) list.sort((a, b) => a.title.localeCompare(b.title))
+  return out
+}
+
+export function buildLands(books: MapBookInput[]): { lands: MapLand[]; forming: MapMember[] } {
+  const grouped = new Map<string, MapMember[]>()
+  const forming: MapMember[] = []
+
+  for (const book of books) {
+    const placed = placeBook(book)
+    if (!placed) continue
+    if (!placed.landId) {
+      forming.push(placed.member)
       continue
     }
-    const list = grouped.get(placed.land.id) ?? []
-    list.push(member)
-    grouped.set(placed.land.id, list)
+    const list = grouped.get(placed.landId) ?? []
+    list.push(placed.member)
+    grouped.set(placed.landId, list)
   }
 
   const lands: MapLand[] = []
@@ -366,6 +395,15 @@ function realTags(book: MapBookInput): MapTag[] {
   return book.tags
     .filter((tag) => tag.usable !== false && !PLACEHOLDER_PHRASES.has(tag.phrase))
     .sort((a, b) => b.confidence - a.confidence)
+}
+
+export function moodLandOf(book: MapBookInput): { id: string; name: string } | null {
+  for (const tag of realTags(book)) {
+    if (tag.axis !== 'atmosphere') continue
+    const land = landFor(tag.phrase)
+    if (land) return { id: land.id, name: land.name }
+  }
+  return null
 }
 
 function moodLand(book: MapBookInput): string | null {

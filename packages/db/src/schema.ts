@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { boolean, customType, integer, jsonb, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core'
-import type { BookCandidate, ParsedBook } from '@bookbound/shared'
+import type { BookCandidate, BridgeConnection, ParsedBook } from '@bookbound/shared'
 
 const vector256 = customType<{ data: number[]; driverData: string }>({
   dataType() {
@@ -119,6 +119,24 @@ export const tagReviews = pgTable('tag_reviews', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+export const bridges = pgTable('bridges', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  anchorBookId: text('anchor_book_id').notNull(),
+  targetBookId: text('target_book_id').notNull(),
+  axis: text('axis').notNull(),
+  phrases: jsonb('phrases').$type<BridgeConnection[]>().notNull(),
+  surprise: real('surprise').notNull(),
+  looser: boolean('looser').notNull().default(false),
+  explanation: text('explanation').notNull(),
+  explanationSource: text('explanation_source').notNull(),
+  anchorLand: text('anchor_land'),
+  targetLand: text('target_land'),
+  status: text('status').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 export const schema = {
   users,
   books,
@@ -129,6 +147,7 @@ export const schema = {
   importRows,
   enrichmentJobs,
   tagReviews,
+  bridges,
 }
 
 export const claimJobSql = sql`

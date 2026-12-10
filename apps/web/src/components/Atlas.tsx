@@ -58,7 +58,11 @@ export type AtlasLand = {
   id: string
   name: string
   count: number
+  unread: number
 }
+
+// Fog density is the share of a land's books still unread, capped so a land is never fully hidden.
+const MAX_MIST = 0.9
 
 export type AtlasLink = {
   id: string
@@ -116,9 +120,9 @@ export function Atlas({
 
   return (
     <div className="h-full w-full">
-          <div className="relative h-full w-full overflow-hidden bg-[#0c1424]">
+      <div className="relative h-full w-full overflow-hidden bg-[#0c1424]">
         <img src="/atlas/sea.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
-        <div ref={frame} onClick={onClear} className="absolute inset-x-0 top-0 bottom-[46%] lg:inset-y-0 lg:right-[22rem] lg:bottom-0">
+        <div ref={frame} onClick={onClear} className="absolute inset-[3%]">
         <ul className="absolute inset-0 m-0 list-none p-0">
           {lands.map((land) => (
             <Island
@@ -126,6 +130,7 @@ export function Atlas({
               id={land.id}
               name={land.name}
               count={land.count}
+              unread={land.unread}
               selected={highlighted.has(land.id)}
               ratio={ratio}
               onSelect={onSelect}
@@ -186,9 +191,9 @@ export function Atlas({
         <Ship src="/atlas/ship-a.png" top={18} left={28} width={1.7} delay="-8s" duration="96s" />
         <Ship src="/atlas/ship-b.png" top={48} left={54} width={1.9} delay="-40s" duration="110s" />
         <Ship src="/atlas/ship-a.png" top={74} left={58} width={1.4} delay="-20s" duration="84s" />
-            <Rose />
         </div>
-          </div>
+        <Rose />
+      </div>
     </div>
   )
 }
@@ -197,6 +202,7 @@ function Island({
   id,
   name,
   count,
+  unread,
   selected,
   ratio,
   onSelect,
@@ -204,17 +210,22 @@ function Island({
   id: string
   name: string
   count: number
+  unread: number
   selected: boolean
   ratio: number
   onSelect: (id: string) => void
 }) {
   const place = placeFor(id, ratio)
   const label = count === 1 ? '1 book' : `${count} books`
+  // Fog builds slowly at first, so a land with a few unread books stays clear and a mostly-unread land is shrouded.
+  const share = Math.min(MAX_MIST, unread / Math.max(1, count + unread))
+  const mist = share ** 1.6 * 1.1
   return (
     <li className="absolute" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
       <button
         type="button"
         aria-pressed={selected}
+        aria-label={`${name}, ${count === 1 ? '1 book read' : `${count} books read`}, ${unread} unread`}
         onClick={(event) => {
           event.stopPropagation()
           onSelect(id)
@@ -235,15 +246,26 @@ function Island({
               className="island-lights absolute inset-0 h-full w-full object-contain"
               style={{ animationDelay: LIGHT_DELAY[id] ?? '-1s', animationDuration: LIGHT_DURATION[id] ?? '4.2s' }}
             />
+            {mist > 0.02 ? (
+              <span
+                aria-hidden="true"
+                className={`island-mist ${selected ? 'island-mist-thin' : ''}`}
+                style={{ opacity: mist, animationDelay: LIGHT_DELAY[id] ?? '-1s' }}
+              />
+            ) : null}
           </span>
         </span>
         <span
-          className={`absolute top-[8%] inline-flex items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 text-[13px] text-[#f4f7fb] backdrop-blur-md ${
-            (ANCHORS[id]?.x ?? 50) > 70 ? 'right-[62%]' : 'left-[62%]'
-          } ${selected ? 'border-white/25 bg-[#101824]/80' : 'border-white/10 bg-[#101824]/55'}`}
+          aria-hidden="true"
+          className={`absolute top-[6%] ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-start gap-1 whitespace-nowrap rounded-2xl border px-4 py-2 text-left backdrop-blur-md transition ${
+            (ANCHORS[id]?.x ?? 50) > 70 ? 'right-[58%]' : 'left-[58%]'
+          } ${selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/90' : 'border-[#c9d2dc]/35 bg-[#0e1726]/70 group-hover:border-[#c9d2dc]/60'}`}
         >
-          <span className="font-medium leading-none">{name}</span>
-          <span className="text-[11px] leading-none text-[#93a3b5]">{label}</span>
+          <span className="font-serif text-[15px] leading-none text-[#f4f7fb] xl:text-[17px]">{name}</span>
+          <span className="flex items-center gap-1.5 text-[12px] leading-none text-[#c9d2dc] xl:text-[13px]">
+            <OpenBook />
+            {label}
+          </span>
         </span>
       </button>
     </li>
@@ -260,20 +282,22 @@ function FogLand({ id, name, active, ratio, onSelect }: { id: string; name: stri
           event.stopPropagation()
           onSelect()
         }}
-        aria-label={`Toward ${name}`}
-        className="relative block w-full"
+        aria-label={`The Unknown, toward ${name}`}
+        className="group relative block w-full"
       >
         <span className="relative block">
           <img
             src="/atlas/fog.png?v=shore"
             alt=""
-            className={`aspect-square w-full object-contain ${active ? '' : 'opacity-80'}`}
+            className={`aspect-square w-full object-contain brightness-[0.62] saturate-[0.6] transition ${active ? '' : 'opacity-80'} group-hover:brightness-75`}
           />
           <span className={`fog-roll ${id === 'fog-south' ? 'fog-roll-south' : ''}`} aria-hidden="true" />
+          <span className="unknown-cloud" aria-hidden="true" />
         </span>
-        <span className="absolute bottom-[4%] left-1/2 inline-flex -translate-x-1/2 flex-col items-center whitespace-nowrap rounded-2xl border border-white/10 bg-[#101824]/55 px-2.5 py-1 text-center text-[11px] leading-tight text-[#f4f7fb] backdrop-blur-md">
-          {name}
-          <span className="text-muted">Unread</span>
+        <span aria-hidden="true" className="unknown-label absolute inset-x-0 top-[22%] flex flex-col items-center text-center font-serif text-[#c9d2dc]">
+          <span className="text-[2.6rem] leading-none text-[#b5bfcc]/90">?</span>
+          <span className="mt-3 hidden whitespace-nowrap text-[14px] sm:block xl:text-[15px]">The Unknown</span>
+          <span className="mt-1 hidden text-[13px] tracking-[0.2em] sm:block">???</span>
         </span>
       </button>
     </li>
@@ -384,17 +408,31 @@ function center(id: string, ratio: number): { x: number; y: number } {
 }
 
 function Rose() {
+  const points = 'M60 8 66 54 60 60 54 54Z M60 112 54 66 60 60 66 66Z M8 60 54 54 60 60 54 66Z M112 60 66 66 60 60 66 54Z'
+  const shade = 'M60 8 60 60 54 54Z M60 112 60 60 66 66Z M8 60 60 60 54 66Z M112 60 60 60 66 54Z'
   return (
-    <svg viewBox="0 0 80 80" aria-hidden="true" className="pointer-events-none absolute bottom-4 right-4 h-16 w-16 opacity-80">
-      <circle cx="40" cy="40" r="30" fill="#121b2e" fillOpacity="0.72" stroke="#e2a85a" strokeWidth="1.2" />
-      <circle cx="40" cy="40" r="4" fill="#e2a85a" />
-      <path d="M40 14 L44 36 L40 32 L36 36 Z" fill="#f6efe2" />
-      <path d="M40 66 L36 44 L40 48 L44 44 Z" fill="#8ea0b8" />
-      <path d="M14 40 L36 36 L32 40 L36 44 Z" fill="#8ea0b8" />
-      <path d="M66 40 L44 44 L48 40 L44 36 Z" fill="#8ea0b8" />
-      <text x="40" y="12" textAnchor="middle" fill="#f6efe2" fontSize="7" fontFamily="serif">
-        N
-      </text>
+    <svg viewBox="0 0 120 120" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] right-[3%] z-20 h-14 w-14 sm:h-24 sm:w-24 opacity-90 xl:h-32 xl:w-32">
+      <circle cx="60" cy="60" r="34" fill="none" stroke="#c99a5b" strokeOpacity="0.8" strokeWidth="1" />
+      <circle cx="60" cy="60" r="29" fill="none" stroke="#c99a5b" strokeOpacity="0.45" strokeWidth="0.8" strokeDasharray="1 2.4" />
+      <path d={points} fill="#e2b06a" fillOpacity="0.85" transform="rotate(45 60 60) scale(0.62) translate(36.8 36.8)" />
+      <path d={points} fill="#d9a865" />
+      <path d={shade} fill="#7a5530" />
+      <circle cx="60" cy="60" r="3" fill="#0c1424" stroke="#e2b06a" />
+      <g fill="#dfe6ee" fontFamily="var(--font-serif)" fontSize="11" textAnchor="middle">
+        <text x="60" y="6">N</text>
+        <text x="60" y="120">S</text>
+        <text x="116" y="64">E</text>
+        <text x="4" y="64">W</text>
+      </g>
+    </svg>
+  )
+}
+
+function OpenBook() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+      <path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5Z" />
+      <path d="M12 6.5v13" />
     </svg>
   )
 }

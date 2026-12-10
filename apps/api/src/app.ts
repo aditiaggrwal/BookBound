@@ -14,6 +14,7 @@ import {
 import type { ReviewAction } from './import/match'
 import { getUser } from './session'
 import { readMap } from './atlas/service'
+import { bridgeAnchors, dismissBridge, generateBridge, listBridges, openBridge, saveBridge, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet, setRating } from './review/service'
 
 export function createApp(state: { db: Database | null }) {
@@ -107,7 +108,9 @@ export function createApp(state: { db: Database | null }) {
     const user = await getUser(c, db())
     const offset = Math.max(0, Number(c.req.query('offset') ?? 0) || 0)
     const limitCount = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 100) || 100))
-    return c.json(await listLibrary(db(), user.id, offset, limitCount))
+    const shelf = c.req.query('shelf') || undefined
+    const query = c.req.query('q')?.slice(0, 120) || undefined
+    return c.json(await listLibrary(db(), user.id, offset, limitCount, { shelf, query }))
   })
 
   app.post('/api/library/favorites', async (c) => {
@@ -145,6 +148,46 @@ export function createApp(state: { db: Database | null }) {
   app.get('/api/map', async (c) => {
     const user = await getUser(c, db())
     return c.json(await readMap(db(), user.id))
+  })
+
+  app.get('/api/bridges/anchors', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ anchors: await bridgeAnchors(db(), user.id) })
+  })
+
+  app.get('/api/bridges/waiting', async (c) => {
+    const user = await getUser(c, db())
+    limit(`bridge:${user.id}`, 60, 60 * 60 * 1000)
+    return c.json(await waitingBridge(db(), user.id))
+  })
+
+  app.get('/api/bridges', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ bridges: await listBridges(db(), user.id, c.req.query('anchor') || undefined) })
+  })
+
+  app.post('/api/bridges', async (c) => {
+    const user = await getUser(c, db())
+    limit(`bridge:${user.id}`, 60, 60 * 60 * 1000)
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null
+    const anchorBookId = typeof body?.anchorBookId === 'string' ? body.anchorBookId : undefined
+    const skip = Array.isArray(body?.skip) ? body.skip.filter((id): id is string => typeof id === 'string').slice(0, 100) : []
+    return c.json(await generateBridge(db(), user.id, { anchorBookId, skip }))
+  })
+
+  app.get('/api/bridges/:id', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ bridge: await openBridge(db(), user.id, c.req.param('id')) })
+  })
+
+  app.post('/api/bridges/:id/save', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ bridge: await saveBridge(db(), user.id, c.req.param('id')) })
+  })
+
+  app.post('/api/bridges/:id/dismiss', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ bridge: await dismissBridge(db(), user.id, c.req.param('id')) })
   })
 
   app.get('/api/review/tags', async (c) => {

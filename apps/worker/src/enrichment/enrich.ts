@@ -4,7 +4,7 @@ import type { Database } from '@bookbound/db'
 import { fetchOpenLibraryWork, lookupGoogleBooks, searchOpenLibrary } from '@bookbound/shared/catalog'
 import type { TagAxis, TagSets } from '@bookbound/shared'
 import { EMBEDDING_AXES } from '@bookbound/shared'
-import { completeJson, embedText, resolveMode } from './llm'
+import { completeJson, embedText, resolveMode } from '@bookbound/shared/llm'
 import {
   PROMPT_VERSION,
   TAGGING_PROMPT,
