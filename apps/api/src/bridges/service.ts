@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
 import { bookEmbeddings, bookTags, books, bridges, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import {
@@ -206,6 +206,14 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     })
     .returning()
   if (!row) throw new Error('The bridge was not saved.')
+  // Only one bridge waits at a time. Overlapping requests (two tabs, quick clicks) each make one, so the
+  // newest wins and the rest move to history.
+  if (row.status === 'waiting') {
+    await db
+      .update(bridges)
+      .set({ status: 'viewed', updatedAt: now })
+      .where(and(eq(bridges.userId, userId), eq(bridges.status, 'waiting'), ne(bridges.id, row.id)))
+  }
   return { bridge: await toView(db, userId, row) }
 }
 

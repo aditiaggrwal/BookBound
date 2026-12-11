@@ -248,7 +248,17 @@ export function MapPage() {
       </section>
 
       <aside aria-label="Your next steps" className="grid shrink-0 items-start gap-3 md:grid-cols-2 xl:flex xl:w-[23.5rem] xl:flex-col xl:overflow-auto">
-        <NextBridgeCard waiting={waiting} keptCount={kept.length} selected={selectedBridge?.id === next?.id && next !== null} onShow={showBridge} />
+        <NextBridgeCard
+          waiting={waiting}
+          keptCount={kept.length}
+          selected={selectedBridge?.id === next?.id && next !== null}
+          onShow={showBridge}
+          onPicked={(result) => {
+            setWaiting(result)
+            // If the old bridge was open over the map, the new one takes its place there.
+            setSelectedRouteId((current) => (current !== null && current === next?.id ? result.bridge?.id ?? null : current))
+          }}
+        />
         <MistCard
           lands={lands}
           unreadCount={payload?.unreadCount ?? 0}
@@ -293,7 +303,7 @@ function SideCard({ children, className = '' }: { children?: ReactNode; classNam
 function Eyebrow({ icon, children, aside }: { icon?: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2.5 text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">
+      <h2 className="flex items-center gap-2.5 whitespace-nowrap text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">
         {icon}
         {children}
       </h2>
@@ -354,17 +364,53 @@ function NextBridgeCard({
   keptCount,
   selected,
   onShow,
+  onPicked,
 }: {
   waiting: Waiting | null
   keptCount: number
   selected: boolean
   onShow: (id: string) => void
+  onPicked: (result: Waiting) => void
 }) {
+  const [picking, setPicking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   if (!waiting) return <SideCard className="skeleton h-56 border-0" />
   const bridge = waiting.bridge
+
+  // Sets the current bridge aside (it stays in history) and lines up a different one.
+  async function pickNew() {
+    setPicking(true)
+    setError(null)
+    try {
+      onPicked(bridge ? await api<Waiting>(`/api/bridges/${bridge.id}/next`, { method: 'POST' }) : await api<Waiting>('/api/bridges/waiting'))
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'A new bridge could not be found. Try again.')
+    } finally {
+      setPicking(false)
+    }
+  }
+
   return (
     <SideCard>
-      <Eyebrow icon={<BridgeIcon />}>Your next bridge</Eyebrow>
+      <Eyebrow
+        icon={<BridgeIcon />}
+        aside={
+          <button
+            type="button"
+            onClick={() => void pickNew()}
+            disabled={picking}
+            className="-mr-2 flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[13px] text-[#c9d2dc] hover:bg-white/5 hover:text-white disabled:opacity-70"
+          >
+            <RefreshIcon spinning={picking} />
+            {picking ? 'Finding…' : 'Pick a new bridge'}
+          </button>
+        }
+      >
+        Your next bridge
+      </Eyebrow>
+      <span className="sr-only" aria-live="polite">
+        {picking ? 'Finding a new bridge' : ''}
+      </span>
       {bridge ? (
         <>
           <div className="mt-4 flex items-center gap-3">
@@ -395,6 +441,7 @@ function NextBridgeCard({
       ) : (
         <p className="mt-3 text-sm text-muted">{waiting.message}</p>
       )}
+      {error ? <p className="mt-2 text-sm text-amber">{error}</p> : null}
       <Link to="/bridge" className="mt-3 inline-block text-sm text-amber">
         {keptCount > 0 ? `${keptCount} kept ${keptCount === 1 ? 'bridge' : 'bridges'} · all bridges` : 'All bridges'}
       </Link>
@@ -611,6 +658,28 @@ function BookList({ eyebrow, title, note, books, compact = false }: { eyebrow: s
         ))}
       </ul>
     </div>
+  )
+}
+
+function RefreshIcon({ spinning }: { spinning: boolean }) {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={spinning ? 'animate-spin motion-reduce:animate-none' : ''}
+    >
+      <path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" />
+      <path d="M4 3.5V8h4.5" />
+      <path d="M4 13a8 8 0 0 0 14.6 4.5L20 16" />
+      <path d="M20 20.5V16h-4.5" />
+    </svg>
   )
 }
 
