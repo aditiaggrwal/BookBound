@@ -66,6 +66,21 @@ export type BridgeEnd = {
   rating: number | null
 }
 
+// A single book for the book panel on the map.
+export type BookDetail = {
+  id: string
+  title: string
+  authors: string[]
+  year: number | null
+  description: string | null
+  coverUrl: string | null
+  shelf: string | null
+  rating: number | null
+  dateRead: string | null
+  land: { name: string; toward: boolean } | null
+  moods: { atmosphere: string[]; style: string[]; idea: string[] }
+}
+
 export type BridgeView = {
   id: string
   status: BridgeStatus

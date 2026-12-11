@@ -91,8 +91,8 @@ export type AtlasRoute = {
   kind: 'next' | 'kept'
   fromId: string | null
   toId: string | null
-  from: { title: string; coverUrl: string | null }
-  to: { title: string; coverUrl: string | null }
+  from: { id: string; title: string; coverUrl: string | null }
+  to: { id: string; title: string; coverUrl: string | null }
 }
 
 export type AtlasLink = {
@@ -117,6 +117,7 @@ export function Atlas({
   routes,
   selectedRouteId,
   onSelectRoute,
+  onSelectBook,
 }: {
   lands: AtlasLand[]
   unknown: AtlasUnknown[]
@@ -130,6 +131,8 @@ export function Atlas({
   routes: AtlasRoute[]
   selectedRouteId: string | null
   onSelectRoute: (id: string) => void
+  // A cover pin opens that book; the route line itself opens the bridge.
+  onSelectBook: (bookId: string, routeId: string) => void
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(STAGE_RATIO)
@@ -268,6 +271,7 @@ export function Atlas({
                   stroke="transparent"
                   strokeWidth="2.6"
                   style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                  className="route-hit"
                   role="button"
                   tabIndex={0}
                   aria-label={label}
@@ -305,9 +309,9 @@ export function Atlas({
               type="button"
               onClick={(event) => {
                 event.stopPropagation()
-                onSelectRoute(pin.route.id)
+                onSelectBook(pin.book.id, pin.route.id)
               }}
-              aria-label={`${pin.role}: ${pin.book.title}`}
+              aria-label={`${pin.role}: ${pin.book.title}. About this book`}
               className={`route-pin absolute z-[34] -translate-x-1/2 -translate-y-full ${anySelected && selectedRouteId !== pin.route.id ? 'opacity-50' : ''}`}
               style={{ left: `${pin.at.x}%`, top: `${pin.at.y}%` }}
             >

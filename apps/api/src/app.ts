@@ -13,6 +13,7 @@ import {
 } from './import/service'
 import type { ReviewAction } from './import/match'
 import { getUser } from './session'
+import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
 import { bridgeAnchors, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, removeBridge, saveBridge, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet, setRating } from './review/service'
@@ -97,6 +98,11 @@ export function createApp(state: { db: Database | null }) {
     limit(`search:${user.id}`, 40, 60 * 1000)
     const query = c.req.query('q') ?? ''
     return c.json({ results: await searchCatalog(db(), query) })
+  })
+
+  app.get('/api/books/:id', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ book: await bookDetail(db(), user.id, c.req.param('id')) })
   })
 
   app.get('/api/library/summary', async (c) => {

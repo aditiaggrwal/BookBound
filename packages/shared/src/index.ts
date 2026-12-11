@@ -38,6 +38,7 @@ export {
   usableTags,
 } from './bridge'
 export type {
+  BookDetail,
   BridgeBook,
   BridgeConnection,
   BridgeEnd,
