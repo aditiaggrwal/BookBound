@@ -5,12 +5,27 @@ const STAGE_RATIO = 6 / 5
 type Spot = { x: number; y: number; size: number }
 type Spots = Map<string, Spot>
 
-// Island size grows with the books read there, so the land you know best is the biggest.
-function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[]): Spots {
+const MAX_ISLAND = 36
+const MIN_ISLAND = 15
+
+// Islands grow into the sea around them, as in a hand-drawn map: each takes most of the gap to its nearest
+// neighbour, and the land with the most books read is a little bigger still. Sizes are in percent of the map's
+// width; `ratio` (width / height) turns vertical gaps into the same units.
+function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): Spots {
   const most = Math.max(1, ...lands.map((land) => land.count))
+  const all = [
+    ...lands.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.84 + 0.16 * Math.sqrt(land.count / most), unknown: false })),
+    ...unknown.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.8, unknown: true })),
+  ]
   const spots: Spots = new Map()
-  for (const land of lands) spots.set(land.id, { x: land.x, y: land.y, size: 18 + 10 * Math.sqrt(land.count / most) })
-  for (const land of unknown) spots.set(land.id, { x: land.x, y: land.y, size: 13 })
+  for (const item of all) {
+    const gap = Math.min(
+      60,
+      ...all.filter((other) => other.id !== item.id).map((other) => Math.hypot(other.x - item.x, (other.y - item.y) / ratio)),
+    )
+    const size = clamp(gap * 1.02 * item.weight, MIN_ISLAND, item.unknown ? 26 : MAX_ISLAND)
+    spots.set(item.id, { x: item.x, y: item.y, size })
+  }
   return spots
 }
 
@@ -132,7 +147,7 @@ export function Atlas({
     return () => observer.disconnect()
   }, [])
   const selectedLink = links.find((link) => link.id === selectedLinkId) ?? null
-  const spots = spotsFor(lands, unknown)
+  const spots = spotsFor(lands, unknown, ratio)
   const drawn = links
     .map((link) => {
       const d = pathBetween(spots, link.fromId, link.toId, ratio)
@@ -153,7 +168,8 @@ export function Atlas({
     <div className="h-full w-full">
       <div className="relative h-full w-full overflow-hidden bg-[#0c1424]">
         <img src="/atlas/sea.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
-        <div ref={frame} onClick={onClear} className="absolute inset-[3%]">
+        <div aria-hidden="true" className="sea-depth absolute inset-0" />
+        <div ref={frame} onClick={onClear} className="absolute inset-[1.5%]">
         <ul className="absolute inset-0 m-0 list-none p-0">
           {lands.map((land) => (
             <Island
@@ -184,6 +200,7 @@ export function Atlas({
             )
           })}
         </ul>
+        <CloudLayer lands={lands} unknown={unknown} spots={spots} ratio={ratio} />
         <svg className="absolute inset-0 z-30 h-full w-full" style={{ pointerEvents: 'none' }} viewBox="0 0 100 100" preserveAspectRatio="none" role="group" aria-label="Paths between islands">
           {drawn.map((link) => (
             <g key={link.id}>
@@ -300,9 +317,18 @@ export function Atlas({
               <span aria-hidden="true" className="mx-auto block h-2 w-[2px] bg-[#ffd79a]" />
             </button>
           ))}
-        <Ship src="/atlas/ship-a.png" top={18} left={28} width={1.7} delay="-8s" duration="96s" />
-        <Ship src="/atlas/ship-b.png" top={48} left={54} width={1.9} delay="-40s" duration="110s" />
-        <Ship src="/atlas/ship-a.png" top={74} left={58} width={1.4} delay="-20s" duration="84s" />
+        {openWater(spots, ratio).map((spot, index) => (
+          <Ship
+            key={index}
+            src={SHIPS[index % SHIPS.length]!}
+            top={spot.y}
+            left={spot.x}
+            width={index === 0 ? 3.6 : 3}
+            flip={index % 2 === 1}
+            delay={`-${index * 17}s`}
+            duration={`${90 + index * 13}s`}
+          />
+        ))}
         </div>
         <Rose />
       </div>
@@ -346,7 +372,7 @@ function Island({
           event.stopPropagation()
           onSelect(id)
         }}
-        className={`group relative block w-full ${selected ? 'z-20' : 'z-10'}`}
+        className={`group relative block w-full ${selected ? 'z-20' : ''}`}
       >
         <span className="relative block aspect-square w-full">
           <span
@@ -373,7 +399,7 @@ function Island({
         </span>
         <span
           aria-hidden="true"
-          className={`absolute top-[6%] ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-start gap-1 whitespace-nowrap rounded-2xl border px-4 py-2 text-left backdrop-blur-md transition ${
+          className={`absolute top-[6%] z-[14] ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-start gap-1 whitespace-nowrap rounded-2xl border px-4 py-2 text-left backdrop-blur-md transition ${
             spot.x > 70 ? 'right-[58%]' : 'left-[58%]'
           } ${selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/90' : 'border-[#c9d2dc]/35 bg-[#0e1726]/70 group-hover:border-[#c9d2dc]/60'}`}
         >
@@ -405,7 +431,7 @@ function FogLand({
 }) {
   const place = placeFor(spot, ratio)
   return (
-    <li className="absolute z-10" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
+    <li className="absolute z-[13]" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
       <button
         type="button"
         onClick={(event) => {
@@ -452,18 +478,19 @@ function Ship({
   flip?: boolean
 }) {
   return (
-    <span className={`pointer-events-none absolute z-[5] ${flip ? '-scale-x-100' : ''}`} style={{ top: `${top}%`, left: `${left}%`, width: `${width}%` }}>
+    <span className={`pointer-events-none absolute z-[11] ${flip ? '-scale-x-100' : ''}`} style={{ top: `${top}%`, left: `${left}%`, width: `${width}%` }}>
       <img src={src} alt="" aria-hidden="true" className="ship-float w-full" style={{ animationDelay: delay, animationDuration: duration }} />
     </span>
   )
 }
 
+// Islands may run a little off the edge of the map, as the mockup's do, but never more than a sliver.
 function placeFor(anchor: Spot, ratio: number) {
-  const width = Math.min(anchor.size / Math.max(ratio, 0.75), 22)
+  const width = anchor.size
   const height = width * ratio
   return {
-    top: clamp(anchor.y - height / 2, 0, 100 - height),
-    left: clamp(anchor.x - width / 2, 0, 100 - width),
+    top: clamp(anchor.y - height / 2, -height * 0.08, 100 - height * 0.9),
+    left: clamp(anchor.x - width / 2, -width * 0.08, 100 - width * 0.92),
     width,
   }
 }
@@ -585,4 +612,126 @@ function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeo
   const cx = (start.x + end.x) / 2
   const cy = midY + (midY < 48 ? bow : -bow)
   return { d: `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`, start, end }
+}
+
+const SHIPS = ['/atlas/ship-b.png', '/atlas/ship-c.png', '/atlas/ship-a.png']
+
+// Up to three spots of open sea, as far from every island as the map allows, for the ships.
+function openWater(spots: Spots, ratio: number): Array<{ x: number; y: number }> {
+  const centres = [...spots.values()].map((spot) => {
+    const place = placeFor(spot, ratio)
+    return { x: place.left + place.width / 2, y: place.top + (place.width * ratio) / 2, r: place.width / 2 }
+  })
+  const chosen: Array<{ x: number; y: number }> = []
+  for (let round = 0; round < 3; round += 1) {
+    let best: { x: number; y: number; score: number } | null = null
+    for (let x = 12; x <= 86; x += 4) {
+      for (let y = 14; y <= 82; y += 4) {
+        const clearance = Math.min(
+          ...centres.map((centre) => Math.hypot(centre.x - x, (centre.y - y) / ratio) - centre.r),
+          ...chosen.map((ship) => Math.hypot(ship.x - x, (ship.y - y) / ratio) - 14),
+        )
+        if (!best || clearance > best.score) best = { x, y, score: clearance }
+      }
+    }
+    if (!best || best.score < 1.5) break
+    chosen.push({ x: best.x, y: best.y })
+  }
+  return chosen
+}
+
+type Puff = { cx: number; cy: number; rx: number; ry: number; opacity: number }
+
+function seeded(seed: number) {
+  let state = seed >>> 0 || 1
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0
+    return state / 4294967296
+  }
+}
+
+// A bank of cloud: overlapping soft puffs, flattened, denser at the middle.
+function bank(cx: number, cy: number, radius: number, seed: number, density = 1): Puff[] {
+  const next = seeded(seed)
+  return Array.from({ length: 14 }, (_, index) => {
+    const angle = next() * Math.PI * 2
+    const reach = index === 0 ? 0 : radius * (0.25 + next() * 0.55)
+    const rx = radius * (0.3 + next() * 0.28)
+    return {
+      cx: cx + Math.cos(angle) * reach,
+      cy: cy + Math.sin(angle) * reach * 0.55,
+      rx,
+      ry: rx * (0.45 + next() * 0.2),
+      opacity: (0.5 + next() * 0.35) * density,
+    }
+  })
+}
+
+// Edge points where fog can gather, in map percent. A bank is left out when an island sits under it.
+const BANK_SPOTS = [
+  { x: 2, y: 4 },
+  { x: 50, y: -2 },
+  { x: 98, y: 6 },
+  { x: 103, y: 48 },
+  { x: 97, y: 96 },
+  { x: 52, y: 103 },
+  { x: 3, y: 95 },
+  { x: -3, y: 50 },
+  { x: 28, y: 100 },
+  { x: 76, y: 101 },
+  { x: 76, y: -1 },
+  { x: 24, y: -1 },
+]
+
+function CloudLayer({ lands, unknown, spots, ratio }: { lands: AtlasLand[]; unknown: AtlasUnknown[]; spots: Spots; ratio: number }) {
+  const width = 100 * ratio
+  const toView = (x: number, y: number) => ({ x: x * ratio, y })
+  const islands = lands.map((land) => {
+    const place = placeFor(spots.get(land.id)!, ratio)
+    const height = place.width * ratio
+    return { place, height, centre: { x: place.left + place.width / 2, y: place.top + height / 2 } }
+  })
+  const puffs: Puff[] = []
+  BANK_SPOTS.forEach((spot, index) => {
+    const covered = islands.some(({ centre, place }) => Math.hypot(centre.x - spot.x, (centre.y - spot.y) / ratio) < place.width * 0.62 + 6)
+    if (covered) return
+    const at = toView(spot.x, spot.y)
+    puffs.push(...bank(at.x, at.y, 17 * Math.min(1, ratio), 101 + index * 37))
+  })
+  unknown.forEach((land, index) => {
+    const place = placeFor(spots.get(land.id)!, ratio)
+    const height = place.width * ratio
+    const at = toView(place.left + place.width / 2, place.top + height * 0.7)
+    puffs.push(...bank(at.x, at.y, place.width * ratio * 0.75, 503 + index * 61, 0.9))
+  })
+  // Low mist around each island's base, so the islands sit in the same weather as the sea.
+  const mist: Puff[] = islands.flatMap(({ place, height }, index) => {
+    const at = toView(place.left + place.width / 2, place.top + height * 0.86)
+    return bank(at.x, at.y, place.width * ratio * 0.46, 907 + index * 29, 0.42).map((puff) => ({ ...puff, ry: puff.ry * 0.55 }))
+  })
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[12]">
+      <svg className="cloud-drift absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 ${width} 100`} preserveAspectRatio="none">
+        <defs>
+          {/* Lit from above: a pale crown fading to a blue-grey underside. */}
+          <radialGradient id="cloud-fill" cx="50%" cy="55%" r="55%" fx="48%" fy="28%">
+            <stop offset="0%" stopColor="#d9e0ea" stopOpacity="0.9" />
+            <stop offset="45%" stopColor="#9eabbf" stopOpacity="0.62" />
+            <stop offset="80%" stopColor="#56637c" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#3a465c" stopOpacity="0" />
+          </radialGradient>
+          <filter id="cloud-edge" x="-40%" y="-40%" width="180%" height="180%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="5" seed="11" result="noise" />
+            <feDisplacementMap in="SourceGraphic" in2="noise" scale="11" xChannelSelector="R" yChannelSelector="G" result="billow" />
+            <feGaussianBlur in="billow" stdDeviation="0.7" />
+          </filter>
+        </defs>
+        <g filter="url(#cloud-edge)">
+          {[...puffs, ...mist].map((puff, index) => (
+            <ellipse key={index} cx={puff.cx} cy={puff.cy} rx={puff.rx} ry={puff.ry} fill="url(#cloud-fill)" opacity={puff.opacity} />
+          ))}
+        </g>
+      </svg>
+    </div>
+  )
 }
