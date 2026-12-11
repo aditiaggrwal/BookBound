@@ -200,3 +200,36 @@ export async function landsOf(db: Database, userId: string, bookIds: string[]): 
     .where(and(eq(landBooks.userId, userId), inArray(landBooks.bookId, bookIds)))
   return new Map(rows.map((row) => [row.bookId, { id: row.id, name: row.name }]))
 }
+
+// For books not on any of the reader's lands (wider-catalog suggestions): the land most of their nearest
+// neighbours sit on, by atmosphere vector within the same embedding model.
+export async function nearestLandsFor(db: Database, userId: string, bookIds: string[]): Promise<Map<string, { id: string; name: string }>> {
+  const out = new Map<string, { id: string; name: string }>()
+  if (bookIds.length === 0) return out
+  const targets = await db
+    .select({ bookId: bookEmbeddings.bookId, model: bookEmbeddings.model, embedding: bookEmbeddings.embedding })
+    .from(bookEmbeddings)
+    .where(and(inArray(bookEmbeddings.bookId, bookIds), eq(bookEmbeddings.axis, 'atmosphere')))
+  for (const target of targets) {
+    const rows = await db
+      .select({ id: lands.id, name: lands.name })
+      .from(landBooks)
+      .innerJoin(lands, eq(lands.id, landBooks.landId))
+      .innerJoin(
+        bookEmbeddings,
+        and(eq(bookEmbeddings.bookId, landBooks.bookId), eq(bookEmbeddings.axis, 'atmosphere'), eq(bookEmbeddings.model, target.model)),
+      )
+      .where(and(eq(landBooks.userId, userId), eq(lands.kind, 'land')))
+      .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(target.embedding)}::vector`)
+      .limit(7)
+    const votes = new Map<string, { land: { id: string; name: string }; count: number }>()
+    for (const row of rows) {
+      const vote = votes.get(row.id) ?? { land: row, count: 0 }
+      vote.count += 1
+      votes.set(row.id, vote)
+    }
+    const best = [...votes.values()].sort((a, b) => b.count - a.count)[0]
+    if (best) out.set(target.bookId, best.land)
+  }
+  return out
+}

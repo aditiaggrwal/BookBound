@@ -4,7 +4,7 @@ import { api } from '../lib/api'
 
 const NAV = [
   { to: '/map', label: 'Map', icon: <MapIcon /> },
-  { to: '/quests', label: 'Quests', icon: <QuestIcon /> },
+  { to: '/bridge', label: 'Bridges', icon: <BridgeNavIcon /> },
   { to: '/library', label: 'Library', icon: <LibraryIcon /> },
   { to: '/tbr', label: 'TBR', icon: <BookmarkIcon /> },
   { to: '/profile', label: 'Profile', icon: <ProfileIcon /> },
@@ -267,11 +267,12 @@ export function OpenBookIcon({ size = 24 }: { size?: number }) {
   )
 }
 
-function QuestIcon() {
+function BridgeNavIcon() {
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <circle cx="12" cy="12" r="9" />
-      <path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8 4.8-2.2Z" strokeLinejoin="round" />
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <path d="M2.5 16.5h19" />
+      <path d="M4 16.5c2-5 4.7-7.5 8-7.5s6 2.5 8 7.5" />
+      <path d="M8 16.5v-4.2M12 16.5V9M16 16.5v-4.2" />
     </svg>
   )
 }

@@ -70,6 +70,16 @@ export type AtlasUnknown = {
 // Fog density is the share of a land's books still unread, capped so a land is never fully hidden.
 const MAX_MIST = 0.9
 
+// A bridge drawn on the map: from the island of a book you loved to the island of one you have not read.
+export type AtlasRoute = {
+  id: string
+  kind: 'next' | 'kept'
+  fromId: string | null
+  toId: string | null
+  from: { title: string; coverUrl: string | null }
+  to: { title: string; coverUrl: string | null }
+}
+
 export type AtlasLink = {
   id: string
   fromId: string
@@ -88,6 +98,10 @@ export function Atlas({
   links,
   selectedLinkId,
   onSelectLink,
+  onSelectUnknown,
+  routes,
+  selectedRouteId,
+  onSelectRoute,
 }: {
   lands: AtlasLand[]
   unknown: AtlasUnknown[]
@@ -97,6 +111,10 @@ export function Atlas({
   links: AtlasLink[]
   selectedLinkId: string | null
   onSelectLink: (id: string) => void
+  onSelectUnknown: (id: string) => void
+  routes: AtlasRoute[]
+  selectedRouteId: string | null
+  onSelectRoute: (id: string) => void
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(STAGE_RATIO)
@@ -124,6 +142,12 @@ export function Atlas({
     .filter((link): link is NonNullable<typeof link> => link !== null)
     .sort((a, b) => EMPHASIS_RANK[a.emphasis] - EMPHASIS_RANK[b.emphasis])
   const highlighted = new Set(selectedIds)
+  const drawnRoutes = routes
+    .map((route) => ({ route, geometry: routeGeometry(spots, route, ratio) }))
+    .filter((item): item is { route: AtlasRoute; geometry: RouteGeometry } => item.geometry !== null)
+    // Kept routes underneath, the next bridge on top.
+    .sort((a, b) => Number(a.route.kind === 'next') - Number(b.route.kind === 'next'))
+  const anySelected = selectedIds.length > 0 || selectedLinkId !== null || selectedRouteId !== null
 
   return (
     <div className="h-full w-full">
@@ -153,9 +177,9 @@ export function Atlas({
                 spot={spots.get(land.id)!}
                 rolling={index % 2 === 1}
                 name={land.name}
-                active={!shore || shore.emphasis !== 'dim'}
+                active={shore ? true : !anySelected}
                 ratio={ratio}
-                onSelect={() => shore && onSelectLink(shore.id)}
+                onSelect={() => onSelectUnknown(land.id)}
               />
             )
           })}
@@ -197,6 +221,85 @@ export function Atlas({
             </g>
           ))}
         </svg>
+        <svg className="absolute inset-0 z-[32] h-full w-full" style={{ pointerEvents: 'none' }} viewBox="0 0 100 100" preserveAspectRatio="none" role="group" aria-label="Bridges">
+          <defs>
+            <filter id="route-glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="0.6" />
+            </filter>
+          </defs>
+          {drawnRoutes.map(({ route, geometry }) => {
+            const next = route.kind === 'next'
+            const selected = selectedRouteId === route.id
+            const faded = anySelected && !selected
+            const label = `Bridge from ${route.from.title} to ${route.to.title}`
+            return (
+              <g key={route.id} opacity={faded ? 0.35 : 1}>
+                {next ? <path d={geometry.d} fill="none" stroke="#f0b45e" strokeOpacity="0.55" strokeWidth="1.6" filter="url(#route-glow)" /> : null}
+                <path
+                  d={geometry.d}
+                  fill="none"
+                  stroke={next ? '#ffd79a' : '#e9dcc4'}
+                  strokeOpacity={next ? 1 : 0.55}
+                  strokeWidth={next ? (selected ? 0.75 : 0.6) : selected ? 0.5 : 0.32}
+                  strokeDasharray={next ? '1.6 1.1' : '0.9 1.1'}
+                  strokeLinecap="round"
+                  className={next ? 'route-flow' : undefined}
+                />
+                <path
+                  d={geometry.d}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth="2.6"
+                  style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={label}
+                  aria-pressed={selected}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onSelectRoute(route.id)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      onSelectRoute(route.id)
+                    }
+                  }}
+                />
+                {!next ? (
+                  <>
+                    <circle cx={geometry.start.x} cy={geometry.start.y} r="0.55" fill="#e9dcc4" fillOpacity="0.8" />
+                    <circle cx={geometry.end.x} cy={geometry.end.y} r="0.55" fill="#e9dcc4" fillOpacity="0.8" />
+                  </>
+                ) : null}
+              </g>
+            )
+          })}
+        </svg>
+        {drawnRoutes
+          .filter(({ route }) => route.kind === 'next')
+          .flatMap(({ route, geometry }) => [
+            { key: `${route.id}:from`, at: geometry.start, book: route.from, route, role: 'A book you loved' },
+            { key: `${route.id}:to`, at: geometry.end, book: route.to, route, role: route.toId ? 'Where it leads' : 'Somewhere new' },
+          ])
+          .map((pin) => (
+            <button
+              key={pin.key}
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation()
+                onSelectRoute(pin.route.id)
+              }}
+              aria-label={`${pin.role}: ${pin.book.title}`}
+              className={`route-pin absolute z-[34] -translate-x-1/2 -translate-y-full ${anySelected && selectedRouteId !== pin.route.id ? 'opacity-50' : ''}`}
+              style={{ left: `${pin.at.x}%`, top: `${pin.at.y}%` }}
+            >
+              <span className="block rounded-[5px] bg-[#ffd79a] p-[2px] shadow-[0_6px_18px_rgba(0,0,0,0.55),0_0_14px_rgba(240,180,94,0.55)]">
+                <PinCover book={pin.book} />
+              </span>
+              <span aria-hidden="true" className="mx-auto block h-2 w-[2px] bg-[#ffd79a]" />
+            </button>
+          ))}
         <Ship src="/atlas/ship-a.png" top={18} left={28} width={1.7} delay="-8s" duration="96s" />
         <Ship src="/atlas/ship-b.png" top={48} left={54} width={1.9} delay="-40s" duration="110s" />
         <Ship src="/atlas/ship-a.png" top={74} left={58} width={1.4} delay="-20s" duration="84s" />
@@ -433,4 +536,53 @@ function OpenBook() {
       <path d="M12 6.5v13" />
     </svg>
   )
+}
+
+function PinCover({ book }: { book: { title: string; coverUrl: string | null } }) {
+  const [failed, setFailed] = useState(false)
+  if (!book.coverUrl || failed) {
+    return (
+      <span className="flex h-11 w-8 items-center justify-center rounded-[3px] bg-[#2a3448] px-0.5 text-center font-serif text-[8px] leading-tight text-[#dfe6ee] xl:h-14 xl:w-10">
+        {book.title.slice(0, 24)}
+      </span>
+    )
+  }
+  return (
+    <img
+      src={book.coverUrl}
+      alt=""
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="block h-11 w-8 rounded-[3px] object-cover xl:h-14 xl:w-10"
+    />
+  )
+}
+
+type RouteGeometry = { d: string; start: { x: number; y: number }; end: { x: number; y: number } }
+
+// Pins stand on the upper part of each island. A bridge inside one land loops out over the sea and back;
+// one leading off the map ends in open water beside the land it starts from.
+function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeometry | null {
+  const from = route.fromId ? spots.get(route.fromId) : undefined
+  if (!from) return null
+  const to = route.toId ? spots.get(route.toId) : undefined
+  const pin = (spot: Spot, shift = 0) => {
+    const place = placeFor(spot, ratio)
+    return { x: place.left + place.width * (0.36 + shift), y: place.top + place.width * ratio * 0.46 }
+  }
+  if (to && route.toId === route.fromId) {
+    const start = pin(from, -0.16)
+    const end = pin(from, 0.16)
+    const lift = placeFor(from, ratio).width * ratio * 0.55
+    return { d: `M ${start.x} ${start.y} C ${start.x - 4} ${start.y - lift} ${end.x + 4} ${end.y - lift} ${end.x} ${end.y}`, start, end }
+  }
+  const start = pin(from)
+  const end = to
+    ? pin(to)
+    : { x: clamp(start.x + (start.x > 60 ? -14 : 14), 4, 96), y: clamp(start.y + (start.y > 60 ? -12 : 12), 6, 94) }
+  const bow = Math.min(12, Math.hypot(end.x - start.x, end.y - start.y) * 0.22)
+  const midY = (start.y + end.y) / 2
+  const cx = (start.x + end.x) / 2
+  const cy = midY + (midY < 48 ? bow : -bow)
+  return { d: `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`, start, end }
 }

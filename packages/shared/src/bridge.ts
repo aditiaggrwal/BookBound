@@ -61,6 +61,8 @@ export type BridgeEnd = {
   coverUrl: string | null
   land: string | null
   landId: string | null
+  // True when the book is not on any of the reader's lands yet and landId is only the land it leans toward.
+  toward: boolean
   rating: number | null
 }
 

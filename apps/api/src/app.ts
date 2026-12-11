@@ -14,7 +14,7 @@ import {
 import type { ReviewAction } from './import/match'
 import { getUser } from './session'
 import { readMap } from './atlas/service'
-import { bridgeAnchors, dismissBridge, generateBridge, listBridges, openBridge, saveBridge, waitingBridge } from './bridges/service'
+import { bridgeAnchors, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, saveBridge, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet, setRating } from './review/service'
 
 export function createApp(state: { db: Database | null }) {
@@ -183,6 +183,11 @@ export function createApp(state: { db: Database | null }) {
   app.post('/api/bridges/:id/save', async (c) => {
     const user = await getUser(c, db())
     return c.json({ bridge: await saveBridge(db(), user.id, c.req.param('id')) })
+  })
+
+  app.post('/api/bridges/:id/next', async (c) => {
+    const user = await getUser(c, db())
+    return c.json(await nextBridge(db(), user.id, c.req.param('id')))
   })
 
   app.post('/api/bridges/:id/dismiss', async (c) => {

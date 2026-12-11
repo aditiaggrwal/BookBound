@@ -256,3 +256,24 @@ select {
     animation: none;
   }
 }
+
+/* The next bridge's route drifts slowly toward the book it leads to. */
+.route-flow {
+  animation: route-flow 2.4s linear infinite;
+}
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -2.7;
+  }
+}
+.route-pin {
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+.route-pin:hover {
+  transform: translate(-50%, -100%) scale(1.08);
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-flow {
+    animation: none;
+  }
+}

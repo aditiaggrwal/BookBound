@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
-import { bookEmbeddings, bookTags, books, bridges, lands, userBooks } from '@bookbound/db'
+import { bookEmbeddings, bookTags, books, bridges, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import {
   commonnessWeight,
@@ -15,7 +15,7 @@ import {
 } from '@bookbound/shared'
 import { HttpError } from '../http'
 import { explainBridge } from './explain'
-import { landsOf, syncLands } from '../atlas/lands'
+import { landsOf, nearestLandsFor, syncLands } from '../atlas/lands'
 
 const CATALOG_CANDIDATES = 60
 const ANCHOR_MIN_RATING = 4
@@ -240,11 +240,17 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
   ])
   const byId = new Map(bookRows.map((book) => [book.id, book]))
   const shelf = new Map(shelfRows.map((entry) => [entry.bookId, entry]))
-  // A land may have been renamed since the bridge was made, so names come from the land itself when it still exists.
-  const landIds = [...new Set(rows.flatMap((row) => [row.anchorLandId, row.targetLandId]).filter((id): id is string => id !== null))]
-  const landNames = new Map(
-    landIds.length ? (await db.select({ id: lands.id, name: lands.name }).from(lands).where(inArray(lands.id, landIds))).map((land) => [land.id, land.name]) : [],
-  )
+  // Lands come from the reader's current map, so renames and rebuilds show up; a book off the map gets the land
+  // it leans toward.
+  const onMap = await landsOf(db, userId, ids)
+  const toward = await nearestLandsFor(db, userId, ids.filter((id) => !onMap.has(id)))
+  const landFor = (bookId: string, _stored: string | null) => {
+    const own = onMap.get(bookId)
+    if (own) return { land: own.name, landId: own.id, toward: false }
+    const near = toward.get(bookId)
+    if (near) return { land: near.name, landId: near.id, toward: true }
+    return { land: null, landId: null, toward: false }
+  }
   return rows.flatMap((row) => {
     const anchor = byId.get(row.anchorBookId)
     const target = byId.get(row.targetBookId)
@@ -264,8 +270,7 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
           title: anchor.title,
           authors: anchor.authors,
           coverUrl: anchor.coverUrl,
-          land: (row.anchorLandId && landNames.get(row.anchorLandId)) || row.anchorLand,
-          landId: row.anchorLandId,
+          ...landFor(anchor.id, row.anchorLand),
           rating: shelf.get(anchor.id)?.rating ?? null,
         },
         target: {
@@ -273,8 +278,7 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
           title: target.title,
           authors: target.authors,
           coverUrl: target.coverUrl,
-          land: (row.targetLandId && landNames.get(row.targetLandId)) || row.targetLand,
-          landId: row.targetLandId,
+          ...landFor(target.id, row.targetLand),
           rating: shelf.get(target.id)?.rating ?? null,
           onShelf: shelf.get(target.id)?.shelf === 'to-read',
         },
@@ -313,6 +317,19 @@ export async function waitingBridge(db: Database, userId: string): Promise<Gener
     .limit(1)
   if (row) return { bridge: await toView(db, userId, row) }
   return generateBridge(db, userId, { status: 'waiting' })
+}
+
+// Sets this bridge aside (it stays in history as viewed) and lines up a different one in its place.
+export async function nextBridge(db: Database, userId: string, id: string): Promise<GenerateResult> {
+  const row = await ownBridge(db, userId, id)
+  if (row.status === 'waiting') await setStatus(db, row, 'viewed')
+  const waiting = await db
+    .select({ targetBookId: bridges.targetBookId })
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), eq(bridges.status, 'viewed')))
+    .orderBy(desc(bridges.updatedAt))
+    .limit(20)
+  return generateBridge(db, userId, { status: 'waiting', skip: waiting.map((item) => item.targetBookId) })
 }
 
 export async function saveBridge(db: Database, userId: string, id: string): Promise<BridgeView> {

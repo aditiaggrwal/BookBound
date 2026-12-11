@@ -59,15 +59,17 @@ type MapPayload = {
 
 type Waiting = { bridge: BridgeView | null; message?: string }
 
-const PATH_STEPS = 3
+// Kept bridges stay on the map as faint routes: the trail your reading has taken.
+const KEPT_ROUTES = 8
 
 export function MapPage() {
   const [payload, setPayload] = useState<MapPayload | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null)
+  const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null)
   const [waiting, setWaiting] = useState<Waiting | null>(null)
-  const [kept, setKept] = useState<BridgeView | null>(null)
+  const [kept, setKept] = useState<BridgeView[]>([])
 
   useEffect(() => {
     void api<MapPayload>('/api/map')
@@ -77,8 +79,8 @@ export function MapPage() {
       .then(setWaiting)
       .catch(() => setWaiting({ bridge: null, message: 'Bridges could not be loaded. Try again in a moment.' }))
     void api<{ bridges: BridgeView[] }>('/api/bridges')
-      .then((body) => setKept(body.bridges.find((bridge) => bridge.status === 'saved' || bridge.status === 'crossed') ?? null))
-      .catch(() => setKept(null))
+      .then((body) => setKept(body.bridges.filter((bridge) => bridge.status === 'saved' || bridge.status === 'crossed')))
+      .catch(() => setKept([]))
   }, [])
 
   useEffect(() => {
@@ -86,6 +88,7 @@ export function MapPage() {
       if (event.key !== 'Escape') return
       setSelectedIds([])
       setSelectedLinkId(null)
+      setSelectedRouteId(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -94,6 +97,7 @@ export function MapPage() {
   const clear = () => {
     setSelectedIds([])
     setSelectedLinkId(null)
+    setSelectedRouteId(null)
   }
 
   const lands = payload?.lands ?? []
@@ -109,17 +113,31 @@ export function MapPage() {
         ) ?? null
       : null
   const selectedLink = links.find((link) => link.id === selectedLinkId && link.unknown) ?? null
-  const shores = selected.length === 2 ? [] : selectedLink ? [selectedLink] : links.filter((link) => link.unknown)
-  // One land selected: show the paths to the lands it shares the most border books with.
-  const neighbours =
-    selected.length === 1
-      ? links
-          .filter((link) => !link.unknown && (link.fromLandId === selected[0].id || link.toLandId === selected[0].id))
-          .slice(0, 3)
-      : []
-  const shown = [...(pair ? [pair] : []), ...neighbours, ...shores]
+  // Only what the reader asked about is drawn besides bridges: the pair they picked, or the fog they opened.
+  const shown = [...(pair ? [pair] : []), ...(selectedLink ? [selectedLink] : [])]
   const changes = useNewChanges(payload?.changes ?? [])
-  const active = kept ?? waiting?.bridge ?? null
+
+  const next = waiting?.bridge ?? null
+  const bridges = [...(next ? [next] : []), ...kept.filter((bridge) => bridge.id !== next?.id).slice(0, KEPT_ROUTES)]
+  const selectedBridge = bridges.find((bridge) => bridge.id === selectedRouteId) ?? null
+
+  const showBridge = (id: string) => {
+    setSelectedIds([])
+    setSelectedLinkId(null)
+    setSelectedRouteId(id)
+  }
+  const replaceNext = (result: Waiting) => {
+    setWaiting(result)
+    setSelectedRouteId(result.bridge?.id ?? null)
+  }
+  const keep = (bridge: BridgeView) => {
+    setKept((current) => [bridge, ...current.filter((item) => item.id !== bridge.id)])
+    // The kept bridge stays drawn as a trail; a new one lines up as the next bridge.
+    void api<Waiting>('/api/bridges/waiting')
+      .then(setWaiting)
+      .catch(() => setWaiting({ bridge: null, message: 'Bridges could not be loaded. Try again in a moment.' }))
+    setSelectedRouteId(bridge.id)
+  }
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-auto px-3 pb-3 sm:px-4 xl:flex-row xl:overflow-hidden">
@@ -142,6 +160,7 @@ export function MapPage() {
             selectedIds={selected.map((land) => land.id)}
             onSelect={(id) => {
               setSelectedLinkId(null)
+              setSelectedRouteId(null)
               setSelectedIds((current) => {
                 if (current.includes(id)) return current.filter((item) => item !== id)
                 if (current.length >= 2) return [id]
@@ -158,12 +177,24 @@ export function MapPage() {
               unknown: link.unknown,
             }))}
             selectedLinkId={selectedLink?.id ?? null}
-            onSelectLink={(id) => {
-              const link = links.find((item) => item.id === id)
-              if (!link?.unknown) return
+            onSelectLink={() => undefined}
+            onSelectUnknown={(id) => {
+              const link = links.find((item) => item.unknown && item.toLandId === id)
+              if (!link) return
               setSelectedIds([])
-              setSelectedLinkId(id)
+              setSelectedRouteId(null)
+              setSelectedLinkId(link.id)
             }}
+            routes={bridges.map((bridge) => ({
+              id: bridge.id,
+              kind: bridge.id === next?.id ? 'next' : 'kept',
+              fromId: bridge.anchor.landId,
+              toId: bridge.target.landId,
+              from: { title: bridge.anchor.title, coverUrl: bridge.anchor.coverUrl },
+              to: { title: bridge.target.title, coverUrl: bridge.target.coverUrl },
+            }))}
+            selectedRouteId={selectedBridge?.id ?? null}
+            onSelectRoute={showBridge}
           />
         ) : (
           <div className="absolute inset-0 bg-[#0c1424]">
@@ -185,7 +216,7 @@ export function MapPage() {
             </Notice>
           </div>
         ) : null}
-        {payload && lands.length > 0 && changes.items.length > 0 ? (
+        {payload && lands.length > 0 && changes.items.length > 0 && !selectedBridge ? (
           <div className="absolute left-4 top-4 z-40 max-w-sm rounded-2xl border border-[#c9d2dc]/30 bg-[#0e1726]/90 px-4 py-3 text-sm text-[#dfe6ee] backdrop-blur-md">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -202,21 +233,31 @@ export function MapPage() {
             </div>
           </div>
         ) : null}
-        <SelectionPanel selected={selected} pair={pair} link={selectedLink} onClose={clear} />
+        {selectedBridge ? (
+          <BridgePanel
+            bridge={selectedBridge}
+            side={routeSide(selectedBridge, lands)}
+            isNext={selectedBridge.id === next?.id}
+            onClose={clear}
+            onKeep={keep}
+            onReplaced={replaceNext}
+          />
+        ) : (
+          <SelectionPanel selected={selected} pair={pair} link={selectedLink} onClose={clear} />
+        )}
       </section>
 
       <aside aria-label="Your next steps" className="grid shrink-0 items-start gap-3 md:grid-cols-2 xl:flex xl:w-[23.5rem] xl:flex-col xl:overflow-auto">
-        <QuestCard bridge={active} waiting={waiting} />
+        <NextBridgeCard waiting={waiting} keptCount={kept.length} selected={selectedBridge?.id === next?.id && next !== null} onShow={showBridge} />
         <MistCard
           lands={lands}
           unreadCount={payload?.unreadCount ?? 0}
           onOpen={(id) => {
             setSelectedLinkId(null)
+            setSelectedRouteId(null)
             setSelectedIds([id])
           }}
         />
-        <BridgeCard waiting={waiting} onSaved={(bridge) => setKept(bridge)} />
-        <PathCard bridge={active} />
       </aside>
     </div>
   )
@@ -261,35 +302,6 @@ function Eyebrow({ icon, children, aside }: { icon?: ReactNode; children: ReactN
   )
 }
 
-function QuestCard({ bridge, waiting }: { bridge: BridgeView | null; waiting: Waiting | null }) {
-  if (!waiting && !bridge) return <SideCard className="skeleton h-56 border-0" />
-  const done = bridge ? 1 + (bridge.status === 'crossed' ? 1 : 0) : 0
-  const anchorLand = bridge?.anchor.land
-  const targetLand = bridge?.target.land
-  const goal = bridge
-    ? targetLand && targetLand !== anchorLand
-      ? `Start from ${bridge.anchor.title}${anchorLand ? ` in ${anchorLand}` : ''} and follow a thread of linked books into ${targetLand}.`
-      : `Start from ${bridge.anchor.title} and follow a thread of linked books to somewhere you have not been.`
-    : waiting?.message ?? 'Rate a book you loved 4 or 5 stars, and a quest can start from it.'
-  return (
-    <SideCard>
-      <Eyebrow icon={<StarIcon />} aside={bridge ? <span className="text-sm text-[#c9d2dc]">{done}/{PATH_STEPS}</span> : null}>
-        Today&rsquo;s quest
-      </Eyebrow>
-      <h3 className="mt-3 font-serif text-[1.9rem] leading-tight text-white">Follow the Thread</h3>
-      <p className="mt-2 font-serif text-[1.05rem] leading-snug text-[#dfe6ee]">{goal}</p>
-      {bridge ? (
-        <Link
-          to={`/bridge/${bridge.id}`}
-          className="mt-5 flex min-h-11 items-center justify-center gap-2 rounded-full bg-amber px-5 font-medium text-ink no-underline hover:bg-amber-deep"
-        >
-          Start Exploring <span aria-hidden="true">→</span>
-        </Link>
-      ) : null}
-    </SideCard>
-  )
-}
-
 function MistCard({ lands, unreadCount, onOpen }: { lands: MapLand[]; unreadCount: number; onOpen: (id: string) => void }) {
   const misty = lands.filter((land) => land.unread.length > 0).sort((a, b) => b.unread.length - a.unread.length)
   return (
@@ -328,126 +340,189 @@ function MistCard({ lands, unreadCount, onOpen }: { lands: MapLand[]; unreadCoun
   )
 }
 
-function BridgeCard({ waiting, onSaved }: { waiting: Waiting | null; onSaved: (bridge: BridgeView) => void }) {
-  const [bridge, setBridge] = useState<BridgeView | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => setBridge(waiting?.bridge ?? null), [waiting])
+function landPhrase(bridge: BridgeView) {
+  const from = bridge.anchor.land
+  const to = bridge.target.land
+  if (!from && !to) return null
+  if (from && to && from === to) return `Both on ${from}`
+  if (from && to) return `From ${from} ${bridge.target.toward ? 'toward' : 'to'} ${to}`
+  return to ? `Toward ${to}` : `From ${from}`
+}
 
-  if (!waiting) return <SideCard className="skeleton h-64 border-0" />
-  if (!bridge) {
-    return (
-      <SideCard>
-        <Eyebrow icon={<BridgeIcon />}>A bridge is waiting</Eyebrow>
-        <p className="mt-3 text-sm text-muted">{waiting.message}</p>
-      </SideCard>
-    )
-  }
-
-  const saved = bridge.status === 'saved' || bridge.status === 'crossed'
-  async function save() {
-    if (!bridge) return
-    setBusy(true)
-    setError(null)
-    try {
-      const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/save`, { method: 'POST' })
-      setBridge(body.bridge)
-      onSaved(body.bridge)
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'That did not save. Try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
+function NextBridgeCard({
+  waiting,
+  keptCount,
+  selected,
+  onShow,
+}: {
+  waiting: Waiting | null
+  keptCount: number
+  selected: boolean
+  onShow: (id: string) => void
+}) {
+  if (!waiting) return <SideCard className="skeleton h-56 border-0" />
+  const bridge = waiting.bridge
   return (
     <SideCard>
-      <Eyebrow icon={<BridgeIcon />}>A bridge is waiting</Eyebrow>
-      <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-start gap-3">
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#e2b06a]">
-            {bridge.anchor.rating && bridge.anchor.rating >= 5 ? 'Your five-star' : 'A book you loved'}
+      <Eyebrow icon={<BridgeIcon />}>Your next bridge</Eyebrow>
+      {bridge ? (
+        <>
+          <div className="mt-4 flex items-center gap-3">
+            <span className="shrink-0 [&>*]:!h-[4.25rem] [&>*]:!w-12">
+              <Cover url={bridge.anchor.coverUrl} title={bridge.anchor.title} />
+            </span>
+            <span aria-hidden="true" className="text-lg text-[#ffd79a]">
+              ⋯→
+            </span>
+            <span className="shrink-0 [&>*]:!h-[4.25rem] [&>*]:!w-12">
+              <Cover url={bridge.target.coverUrl} title={bridge.target.title} />
+            </span>
+          </div>
+          <p className="mt-3 font-serif text-[1.1rem] leading-snug text-white">
+            You loved <em className="not-italic text-[#ffd79a]">{bridge.anchor.title}</em>. Try{' '}
+            <em className="not-italic text-[#ffd79a]">{bridge.target.title}</em> next.
           </p>
-          <p className="mt-1 font-serif text-[1.05rem] leading-tight text-white">{bridge.anchor.title}</p>
-        </div>
-        <span aria-hidden="true" className="mt-5 text-lg text-[#dfe6ee]">
-          →
-        </span>
-        <div>
-          <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#e2b06a]">{bridge.target.onShelf ? 'From your shelf' : 'New to you'}</p>
-          <p className="mt-1 font-serif text-[1.05rem] leading-tight text-white">{bridge.target.title}</p>
-        </div>
-      </div>
-      {bridge.looser ? <p className="mt-3 text-[11px] uppercase tracking-[0.14em] text-[#93a3b5]">A looser link</p> : null}
-      <p className="mt-3 line-clamp-5 text-[0.95rem] leading-relaxed text-[#dfe6ee]">{bridge.explanation}</p>
-      {error ? <p className="mt-2 text-sm text-amber">{error}</p> : null}
-      <div className="mt-4 grid grid-cols-2 gap-3">
-        <Link
-          to={`/bridge/${bridge.id}`}
-          className="flex min-h-11 items-center justify-center rounded-full bg-amber px-3 text-sm font-medium text-ink no-underline hover:bg-amber-deep"
-        >
-          View connection
-        </Link>
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={busy || saved}
-          className="flex min-h-11 items-center justify-center gap-2 rounded-full border border-[#c9d2dc]/35 px-3 text-sm text-cream hover:border-amber disabled:opacity-70"
-        >
-          {saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this one' : 'Add to TBR'}
-          {!saved ? <BookmarkSmall /> : null}
-        </button>
-      </div>
+          {landPhrase(bridge) ? <p className="mt-1 text-sm text-[#c9d2dc]">{landPhrase(bridge)}</p> : null}
+          <button
+            type="button"
+            onClick={() => onShow(bridge.id)}
+            aria-pressed={selected}
+            className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-amber px-5 font-medium text-ink hover:bg-amber-deep"
+          >
+            {selected ? 'Shown on the map' : 'Why these connect'}
+          </button>
+        </>
+      ) : (
+        <p className="mt-3 text-sm text-muted">{waiting.message}</p>
+      )}
+      <Link to="/bridge" className="mt-3 inline-block text-sm text-amber">
+        {keptCount > 0 ? `${keptCount} kept ${keptCount === 1 ? 'bridge' : 'bridges'} · all bridges` : 'All bridges'}
+      </Link>
     </SideCard>
   )
 }
 
-function PathCard({ bridge }: { bridge: BridgeView | null }) {
-  if (!bridge) return null
-  const crossed = bridge.status === 'crossed'
-  const steps = [
-    { key: 'start', title: bridge.anchor.title, note: 'Your starting point', cover: bridge.anchor.coverUrl, done: true, unknown: false },
-    { key: 'next', title: bridge.target.title, note: 'A surprising connection', cover: bridge.target.coverUrl, done: crossed, unknown: false },
-    { key: 'unknown', title: '???', note: 'More to discover', cover: null, done: false, unknown: true },
+// The panel opens on the half of the map the route mostly is not on, so the route stays visible.
+function routeSide(bridge: BridgeView, lands: MapLand[]): 'left' | 'right' {
+  const xs = [bridge.anchor.landId, bridge.target.landId].map((id) => lands.find((land) => land.id === id)?.x).filter((x): x is number => x !== undefined)
+  if (xs.length === 0) return 'left'
+  return xs.reduce((sum, x) => sum + x, 0) / xs.length < 50 ? 'right' : 'left'
+}
+
+function BridgePanel({
+  bridge,
+  side,
+  isNext,
+  onClose,
+  onKeep,
+  onReplaced,
+}: {
+  bridge: BridgeView
+  side: 'left' | 'right'
+  isNext: boolean
+  onClose: () => void
+  onKeep: (bridge: BridgeView) => void
+  onReplaced: (result: Waiting) => void
+}) {
+  const [busy, setBusy] = useState<null | 'keep' | 'next' | 'dismiss'>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => setError(null), [bridge.id])
+  const kept = bridge.status === 'saved' || bridge.status === 'crossed'
+
+  async function run(action: 'keep' | 'next' | 'dismiss') {
+    setBusy(action)
+    setError(null)
+    try {
+      if (action === 'keep') {
+        const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/save`, { method: 'POST' })
+        onKeep(body.bridge)
+      } else {
+        if (action === 'dismiss') await api(`/api/bridges/${bridge.id}/dismiss`, { method: 'POST' })
+        onReplaced(await api<Waiting>(`/api/bridges/${bridge.id}/next`, { method: 'POST' }))
+      }
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'That did not work. Try again.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const ends = [
+    { key: 'from', label: bridge.anchor.rating && bridge.anchor.rating >= 5 ? 'Your five-star' : 'A book you loved', end: bridge.anchor },
+    { key: 'to', label: bridge.target.onShelf || kept ? 'On your to-read shelf' : 'New to you', end: bridge.target },
   ]
   return (
-    <SideCard>
-      <Eyebrow icon={<StarIcon />}>Your current path</Eyebrow>
-      <ol className="relative mt-4">
-        <span aria-hidden="true" className="absolute bottom-6 left-[5px] top-6 w-px bg-[#c99a5b]/60" />
-        {steps.map((step, index) => (
-          <li key={step.key} className={`relative flex items-center gap-4 py-2.5 pl-6 ${index > 0 ? 'border-t border-white/10' : ''}`}>
-            <span aria-hidden="true" className="absolute left-0 top-1/2 h-[11px] w-[11px] -translate-y-1/2 rounded-full bg-[#c99a5b] ring-4 ring-[#0e1726]" />
-            {step.unknown ? (
-              <span className="flex h-16 w-11 shrink-0 items-center justify-center rounded-md bg-[#2a3448]" aria-hidden="true">
-                <svg width="26" height="34" viewBox="0 0 26 34" fill="#46536b">
-                  <circle cx="13" cy="10" r="6" />
-                  <path d="M2 34c0-8 5-13 11-13s11 5 11 13Z" />
-                </svg>
-              </span>
-            ) : (
-              <span className="shrink-0 [&>*]:!h-16 [&>*]:!w-11">
-                <Cover url={step.cover} title={step.title} />
-              </span>
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="block font-serif leading-tight text-white">{step.title}</span>
-              <span className="text-sm text-[#c9d2dc]">{step.note}</span>
+    <div
+      className={`absolute inset-x-3 bottom-3 z-40 max-h-[78%] overflow-auto rounded-2xl border border-[#ffd79a]/30 bg-[#0e1726]/95 p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md sm:w-[25rem] ${
+        side === 'right' ? 'sm:left-auto sm:right-4' : 'sm:left-4 sm:right-auto'
+      }`}
+    >
+      <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-[#c9d2dc] hover:bg-white/10">
+        ×
+      </button>
+      <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{isNext ? 'Your next bridge' : kept ? 'A bridge you kept' : 'A bridge'}</p>
+      <ol className="mt-3 space-y-3">
+        {ends.map((item, index) => (
+          <li key={item.key} className="flex items-center gap-3">
+            <span className="shrink-0 [&>*]:!h-16 [&>*]:!w-11">
+              <Cover url={item.end.coverUrl} title={item.end.title} />
             </span>
-            <span
-              aria-label={step.done ? 'Done' : 'Not yet'}
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${step.done ? 'bg-[#e2b06a] text-ink' : 'border border-[#c9d2dc]/40'}`}
-            >
-              {step.done ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="3">
-                  <path d="m5 12.5 4.5 4.5L19 7.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              ) : null}
+            <span className="min-w-0">
+              <span className="block text-[10px] font-medium uppercase tracking-[0.14em] text-[#93a3b5]">{item.label}</span>
+              <span className="block font-serif text-[1.05rem] leading-tight text-white">{item.end.title}</span>
+              <span className="block truncate text-sm text-[#c9d2dc]">
+                {item.end.authors.join(', ')}
+                {item.end.land ? ` · ${index === 1 && bridge.target.toward ? 'toward ' : ''}${item.end.land}` : ''}
+              </span>
             </span>
           </li>
         ))}
       </ol>
-    </SideCard>
+      <p className="mt-4 text-[0.95rem] leading-relaxed text-[#dfe6ee]">{bridge.explanation}</p>
+      {bridge.connections.length > 0 ? (
+        <ul className="mt-3 flex flex-wrap gap-1.5">
+          {bridge.connections.map((connection) => (
+            <li key={`${connection.axis}:${connection.anchorPhrase}:${connection.targetPhrase}`} className="rounded-full border border-[#c9d2dc]/25 px-2.5 py-1 text-xs text-[#c9d2dc]">
+              <span className="text-[#93a3b5]">{connection.axis}</span> · {connection.shared ? connection.anchorPhrase : `${connection.anchorPhrase} / ${connection.targetPhrase}`}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {bridge.looser ? <p className="mt-2 text-xs text-[#93a3b5]">A looser link than most.</p> : null}
+      {error ? <p className="mt-3 text-sm text-amber">{error}</p> : null}
+      {isNext ? (
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => void run('keep')}
+            disabled={busy !== null}
+            className="col-span-2 min-h-11 rounded-full bg-amber px-4 text-sm font-medium text-ink hover:bg-amber-deep disabled:opacity-70"
+          >
+            {busy === 'keep' ? 'Keeping…' : bridge.target.onShelf ? 'Keep this bridge' : 'Keep and add to TBR'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void run('next')}
+            disabled={busy !== null}
+            className="min-h-11 rounded-full border border-[#c9d2dc]/35 px-4 text-sm text-cream hover:border-amber disabled:opacity-70"
+          >
+            {busy === 'next' ? 'Finding…' : 'Show another'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void run('dismiss')}
+            disabled={busy !== null}
+            className="min-h-11 rounded-full px-3 text-sm text-[#c9d2dc] hover:text-white disabled:opacity-70"
+          >
+            Not for me
+          </button>
+        </div>
+      ) : (
+        <Link to={`/bridge/${bridge.id}`} className="mt-4 inline-block text-sm text-amber">
+          Open in Bridges
+        </Link>
+      )}
+    </div>
   )
 }
 
@@ -539,15 +614,6 @@ function BookList({ eyebrow, title, note, books, compact = false }: { eyebrow: s
   )
 }
 
-function StarIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3">
-      <circle cx="12" cy="12" r="8" />
-      <path d="M12 1.5 13.4 10.6 22.5 12 13.4 13.4 12 22.5 10.6 13.4 1.5 12 10.6 10.6Z" fill="currentColor" fillOpacity="0.25" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 function BridgeIcon() {
   return (
     <svg width="22" height="16" viewBox="0 0 24 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -557,10 +623,3 @@ function BridgeIcon() {
   )
 }
 
-function BookmarkSmall() {
-  return (
-    <svg width="14" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-      <path d="M6.5 3.5h11v17L12 16.5l-5.5 4v-17Z" />
-    </svg>
-  )
-}
