@@ -57,6 +57,8 @@ export {
   centroidOf,
   clusterBooks,
   distinctiveWords,
+  landByWords,
+  landWordProfiles,
   joinThreshold,
   LAND_SLOTS,
   layoutGroups,

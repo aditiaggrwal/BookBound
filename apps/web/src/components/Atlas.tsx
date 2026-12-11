@@ -591,22 +591,25 @@ type RouteGeometry = { d: string; start: { x: number; y: number }; end: { x: num
 // one leading off the map ends in open water beside the land it starts from.
 function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeometry | null {
   const from = route.fromId ? spots.get(route.fromId) : undefined
-  if (!from) return null
   const to = route.toId ? spots.get(route.toId) : undefined
+  if (!from && !to) return null
   const pin = (spot: Spot, shift = 0) => {
     const place = placeFor(spot, ratio)
     return { x: place.left + place.width * (0.36 + shift), y: place.top + place.width * ratio * 0.46 }
   }
-  if (to && route.toId === route.fromId) {
+  // A book with no land yet sits in open water a little way off the other end's island.
+  const offshore = (near: { x: number; y: number }) => ({
+    x: clamp(near.x + (near.x > 60 ? -14 : 14), 4, 96),
+    y: clamp(near.y + (near.y > 60 ? -12 : 12), 6, 94),
+  })
+  if (from && to && route.toId === route.fromId) {
     const start = pin(from, -0.16)
     const end = pin(from, 0.16)
     const lift = placeFor(from, ratio).width * ratio * 0.55
     return { d: `M ${start.x} ${start.y} C ${start.x - 4} ${start.y - lift} ${end.x + 4} ${end.y - lift} ${end.x} ${end.y}`, start, end }
   }
-  const start = pin(from)
-  const end = to
-    ? pin(to)
-    : { x: clamp(start.x + (start.x > 60 ? -14 : 14), 4, 96), y: clamp(start.y + (start.y > 60 ? -12 : 12), 6, 94) }
+  const start = from ? pin(from) : offshore(pin(to!))
+  const end = to ? pin(to) : offshore(start)
   const bow = Math.min(12, Math.hypot(end.x - start.x, end.y - start.y) * 0.22)
   const midY = (start.y + end.y) / 2
   const cx = (start.x + end.x) / 2

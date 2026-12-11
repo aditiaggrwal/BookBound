@@ -326,6 +326,27 @@ export function nameGroups(
   return out as NamedGroup[]
 }
 
+// Each land's distinctive mood words, for placing books whose vectors cannot be compared with the land's
+// (a different embedding model, mid re-embed) by what their tags say instead.
+export function landWordProfiles(groups: Array<{ id: string; books: LandBook[] }>, all: LandBook[]): Map<string, Map<string, number>> {
+  return new Map(groups.map((group) => [group.id, distinctiveWords(group.books, all)]))
+}
+
+export function landByWords(book: Pick<LandBook, 'tags'>, profiles: Map<string, Map<string, number>>): string | null {
+  const words = moodWords(book)
+  let best: string | null = null
+  let bestScore = 0
+  for (const [id, lift] of profiles) {
+    let score = 0
+    for (const word of words) score += lift.get(word) ?? 0
+    if (score > bestScore) {
+      bestScore = score
+      best = id
+    }
+  }
+  return best
+}
+
 // ---------- layout ----------
 
 function distance(a: Slot, b: Slot): number {

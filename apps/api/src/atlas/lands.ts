@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { atlases, bookEmbeddings, bookTags, landBooks, lands, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
-import { buildAtlas, moodVector, updateAtlas, type Biome, type LandBook, type StoredLand } from '@bookbound/shared'
+import { buildAtlas, isPlaceholderPhrase, landByWords, landWordProfiles, moodVector, updateAtlas, type Biome, type LandBook, type StoredLand } from '@bookbound/shared'
 
 export type SyncedLand = StoredLand & { readCount: number; unreadCount: number }
 
@@ -201,8 +201,9 @@ export async function landsOf(db: Database, userId: string, bookIds: string[]): 
   return new Map(rows.map((row) => [row.bookId, { id: row.id, name: row.name }]))
 }
 
-// For books not on any of the reader's lands (wider-catalog suggestions): the land most of their nearest
-// neighbours sit on, by atmosphere vector within the same embedding model.
+// For books not on any of the reader's lands: the land most of their nearest neighbours sit on, by atmosphere
+// vector within the same embedding model. A book with no comparable vectors (mid re-embed, or untagged
+// neighbours) is placed by its mood words instead, so every bridge has a land at both ends.
 export async function nearestLandsFor(db: Database, userId: string, bookIds: string[]): Promise<Map<string, { id: string; name: string }>> {
   const out = new Map<string, { id: string; name: string }>()
   if (bookIds.length === 0) return out
@@ -230,6 +231,40 @@ export async function nearestLandsFor(db: Database, userId: string, bookIds: str
     }
     const best = [...votes.values()].sort((a, b) => b.count - a.count)[0]
     if (best) out.set(target.bookId, best.land)
+  }
+
+  const unplaced = bookIds.filter((id) => !out.has(id))
+  if (unplaced.length === 0) return out
+  const members = await db
+    .select({ bookId: landBooks.bookId, landId: lands.id, name: lands.name })
+    .from(landBooks)
+    .innerJoin(lands, eq(lands.id, landBooks.landId))
+    .where(and(eq(landBooks.userId, userId), eq(lands.kind, 'land')))
+  if (members.length === 0) return out
+  const tagRows = await db
+    .select({ bookId: bookTags.bookId, axis: bookTags.axis, phrase: bookTags.phrase, usable: bookTags.usable })
+    .from(bookTags)
+    .where(
+      and(
+        inArray(bookTags.bookId, [...new Set([...members.map((row) => row.bookId), ...unplaced])]),
+        isNull(bookTags.userId),
+        inArray(bookTags.axis, ['atmosphere', 'idea']),
+      ),
+    )
+  const tagsOf = new Map<string, LandBook['tags']>()
+  for (const tag of tagRows) {
+    if (!tag.usable || isPlaceholderPhrase(tag.phrase)) continue
+    const list = tagsOf.get(tag.bookId) ?? []
+    list.push({ axis: tag.axis, phrase: tag.phrase, usable: true })
+    tagsOf.set(tag.bookId, list)
+  }
+  const asBook = (id: string): LandBook => ({ id, read: true, vector: [], tags: tagsOf.get(id) ?? [] })
+  const landNames = new Map(members.map((row) => [row.landId, row.name]))
+  const groups = [...landNames.keys()].map((id) => ({ id, books: members.filter((row) => row.landId === id).map((row) => asBook(row.bookId)) }))
+  const profiles = landWordProfiles(groups, members.map((row) => asBook(row.bookId)))
+  for (const id of unplaced) {
+    const landId = landByWords(asBook(id), profiles)
+    if (landId) out.set(id, { id: landId, name: landNames.get(landId)! })
   }
   return out
 }

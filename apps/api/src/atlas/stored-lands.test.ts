@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { borderLinks, buildAtlas, centroidOf, clusterBooks, nameGroups, updateAtlas, type LandBook, type PlannedLand, type StoredLand } from '@bookbound/shared'
+import { borderLinks, buildAtlas, centroidOf, clusterBooks, landByWords, landWordProfiles, nameGroups, updateAtlas, type LandBook, type PlannedLand, type StoredLand } from '@bookbound/shared'
 
 const DIM = 32
 
@@ -158,5 +158,21 @@ describe('borderLinks', () => {
     expect(borders).toHaveLength(1)
     expect(borders[0]).toMatchObject({ fromId: 'a', toId: 'b' })
     expect(borders[0]?.bookIds.sort()).toEqual(['between-0', 'between-1'])
+  })
+})
+
+describe('landByWords', () => {
+  it('places a book with no comparable vector on the land whose books share its mood words', () => {
+    const cozy = group('cozy', 0, 5, ['cozy', 'warm'])
+    const dread = group('dread', 4, 5, ['dread', 'haunting'])
+    const profiles = landWordProfiles(
+      [
+        { id: 'cozy-land', books: cozy },
+        { id: 'dread-land', books: dread },
+      ],
+      [...cozy, ...dread],
+    )
+    expect(landByWords({ tags: [{ axis: 'atmosphere', phrase: 'haunting dread at night', usable: true }] }, profiles)).toBe('dread-land')
+    expect(landByWords({ tags: [{ axis: 'atmosphere', phrase: 'nautical adventure', usable: true }] }, profiles)).toBeNull()
   })
 })

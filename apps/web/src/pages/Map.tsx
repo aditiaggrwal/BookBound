@@ -509,7 +509,7 @@ function BridgePanel({
       </button>
       <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{isNext ? 'Your next bridge' : kept ? 'A bridge you kept' : 'A bridge'}</p>
       <ol className="mt-3 space-y-3">
-        {ends.map((item, index) => (
+        {ends.map((item) => (
           <li key={item.key} className="flex items-center gap-3">
             <span className="shrink-0 [&>*]:!h-16 [&>*]:!w-11">
               <Cover url={item.end.coverUrl} title={item.end.title} />
@@ -519,7 +519,7 @@ function BridgePanel({
               <span className="block font-serif text-[1.05rem] leading-tight text-white">{item.end.title}</span>
               <span className="block truncate text-sm text-[#c9d2dc]">
                 {item.end.authors.join(', ')}
-                {item.end.land ? ` · ${index === 1 && bridge.target.toward ? 'toward ' : ''}${item.end.land}` : ''}
+                {item.end.land ? ` · ${item.end.toward ? 'toward ' : ''}${item.end.land}` : ''}
               </span>
             </span>
           </li>
