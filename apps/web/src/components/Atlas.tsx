@@ -2,21 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 
 const STAGE_RATIO = 6 / 5
 
-const ANCHORS: Record<string, { x: number; y: number; size: number }> = {
-  romance: { x: 14, y: 26, size: 26 },
-  wonder: { x: 40, y: 32, size: 28 },
-  'fog-north': { x: 63, y: 12, size: 13 },
-  isolation: { x: 90, y: 22, size: 24 },
-  longing: { x: 14, y: 64, size: 26 },
-  home: { x: 42, y: 64, size: 24 },
-  mystery: { x: 66, y: 42, size: 20 },
-  dread: { x: 88, y: 66, size: 22 },
-  history: { x: 20, y: 88, size: 22 },
-  'fog-south': { x: 46, y: 90, size: 13 },
-  summer: { x: 74, y: 88, size: 22 },
-}
+type Spot = { x: number; y: number; size: number }
+type Spots = Map<string, Spot>
 
-const FOGS = ['fog-north', 'fog-south'] as const
+// Island size grows with the books read there, so the land you know best is the biggest.
+function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[]): Spots {
+  const most = Math.max(1, ...lands.map((land) => land.count))
+  const spots: Spots = new Map()
+  for (const land of lands) spots.set(land.id, { x: land.x, y: land.y, size: 18 + 10 * Math.sqrt(land.count / most) })
+  for (const land of unknown) spots.set(land.id, { x: land.x, y: land.y, size: 13 })
+  return spots
+}
 
 const EMPHASIS_RANK = { dim: 0, near: 1, hot: 2 } as const
 
@@ -57,8 +53,18 @@ const LIGHT_DURATION: Record<string, string> = {
 export type AtlasLand = {
   id: string
   name: string
+  biome: string
+  x: number
+  y: number
   count: number
   unread: number
+}
+
+export type AtlasUnknown = {
+  id: string
+  name: string
+  x: number
+  y: number
 }
 
 // Fog density is the share of a land's books still unread, capped so a land is never fully hidden.
@@ -75,6 +81,7 @@ export type AtlasLink = {
 
 export function Atlas({
   lands,
+  unknown,
   selectedIds,
   onSelect,
   onClear,
@@ -83,6 +90,7 @@ export function Atlas({
   onSelectLink,
 }: {
   lands: AtlasLand[]
+  unknown: AtlasUnknown[]
   selectedIds: string[]
   onSelect: (id: string) => void
   onClear: () => void
@@ -106,13 +114,12 @@ export function Atlas({
     return () => observer.disconnect()
   }, [])
   const selectedLink = links.find((link) => link.id === selectedLinkId) ?? null
-  const fogOf = assignFogs(links, ratio)
+  const spots = spotsFor(lands, unknown)
   const drawn = links
     .map((link) => {
-      const endId = link.unknown ? fogOf.get(link.id) ?? fogFor(link.fromId, link.toId, ratio) : link.toId
-      const d = pathBetween(link.fromId, endId, ratio)
+      const d = pathBetween(spots, link.fromId, link.toId, ratio)
       if (!d) return null
-      return { ...link, endId, d, emphasis: emphasisFor(link, selectedLink) }
+      return { ...link, d, emphasis: emphasisFor(link, selectedLink) }
     })
     .filter((link): link is NonNullable<typeof link> => link !== null)
     .sort((a, b) => EMPHASIS_RANK[a.emphasis] - EMPHASIS_RANK[b.emphasis])
@@ -128,6 +135,8 @@ export function Atlas({
             <Island
               key={land.id}
               id={land.id}
+              biome={land.biome}
+              spot={spots.get(land.id)!}
               name={land.name}
               count={land.count}
               unread={land.unread}
@@ -136,17 +145,17 @@ export function Atlas({
               onSelect={onSelect}
             />
           ))}
-          {FOGS.map((id) => {
-            const shore = drawn.find((link) => link.unknown && link.endId === id)
-            if (!shore) return null
+          {unknown.map((land, index) => {
+            const shore = drawn.find((link) => link.unknown && link.toId === land.id)
             return (
               <FogLand
-                key={id}
-                id={id}
-                name={shore.toName}
-                active={shore.emphasis !== 'dim'}
+                key={land.id}
+                spot={spots.get(land.id)!}
+                rolling={index % 2 === 1}
+                name={land.name}
+                active={!shore || shore.emphasis !== 'dim'}
                 ratio={ratio}
-                onSelect={() => onSelectLink(shore.id)}
+                onSelect={() => shore && onSelectLink(shore.id)}
               />
             )
           })}
@@ -200,6 +209,8 @@ export function Atlas({
 
 function Island({
   id,
+  biome,
+  spot,
   name,
   count,
   unread,
@@ -208,6 +219,8 @@ function Island({
   onSelect,
 }: {
   id: string
+  biome: string
+  spot: Spot
   name: string
   count: number
   unread: number
@@ -215,7 +228,7 @@ function Island({
   ratio: number
   onSelect: (id: string) => void
 }) {
-  const place = placeFor(id, ratio)
+  const place = placeFor(spot, ratio)
   const label = count === 1 ? '1 book' : `${count} books`
   // Fog builds slowly at first, so a land with a few unread books stays clear and a mostly-unread land is shrouded.
   const share = Math.min(MAX_MIST, unread / Math.max(1, count + unread))
@@ -238,19 +251,19 @@ function Island({
               selected ? 'scale-105' : 'group-hover:scale-[1.03]'
             }`}
           >
-            <img src={`/atlas/${id}.png?v=shore`} alt="" className="h-full w-full object-contain" />
+            <img src={`/atlas/${biome}.png?v=shore`} alt="" className="h-full w-full object-contain" />
             <img
-              src={`/atlas/${id}.png?v=shore`}
+              src={`/atlas/${biome}.png?v=shore`}
               alt=""
               aria-hidden="true"
               className="island-lights absolute inset-0 h-full w-full object-contain"
-              style={{ animationDelay: LIGHT_DELAY[id] ?? '-1s', animationDuration: LIGHT_DURATION[id] ?? '4.2s' }}
+              style={{ animationDelay: LIGHT_DELAY[biome] ?? '-1s', animationDuration: LIGHT_DURATION[biome] ?? '4.2s' }}
             />
             {mist > 0.02 ? (
               <span
                 aria-hidden="true"
                 className={`island-mist ${selected ? 'island-mist-thin' : ''}`}
-                style={{ opacity: mist, animationDelay: LIGHT_DELAY[id] ?? '-1s' }}
+                style={{ opacity: mist, animationDelay: LIGHT_DELAY[biome] ?? '-1s' }}
               />
             ) : null}
           </span>
@@ -258,7 +271,7 @@ function Island({
         <span
           aria-hidden="true"
           className={`absolute top-[6%] ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-start gap-1 whitespace-nowrap rounded-2xl border px-4 py-2 text-left backdrop-blur-md transition ${
-            (ANCHORS[id]?.x ?? 50) > 70 ? 'right-[58%]' : 'left-[58%]'
+            spot.x > 70 ? 'right-[58%]' : 'left-[58%]'
           } ${selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/90' : 'border-[#c9d2dc]/35 bg-[#0e1726]/70 group-hover:border-[#c9d2dc]/60'}`}
         >
           <span className="font-serif text-[15px] leading-none text-[#f4f7fb] xl:text-[17px]">{name}</span>
@@ -272,8 +285,22 @@ function Island({
   )
 }
 
-function FogLand({ id, name, active, ratio, onSelect }: { id: string; name: string; active: boolean; ratio: number; onSelect: () => void }) {
-  const place = placeFor(id, ratio)
+function FogLand({
+  spot,
+  rolling,
+  name,
+  active,
+  ratio,
+  onSelect,
+}: {
+  spot: Spot
+  rolling: boolean
+  name: string
+  active: boolean
+  ratio: number
+  onSelect: () => void
+}) {
+  const place = placeFor(spot, ratio)
   return (
     <li className="absolute z-10" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
       <button
@@ -291,7 +318,7 @@ function FogLand({ id, name, active, ratio, onSelect }: { id: string; name: stri
             alt=""
             className={`aspect-square w-full object-contain brightness-[0.62] saturate-[0.6] transition ${active ? '' : 'opacity-80'} group-hover:brightness-75`}
           />
-          <span className={`fog-roll ${id === 'fog-south' ? 'fog-roll-south' : ''}`} aria-hidden="true" />
+          <span className={`fog-roll ${rolling ? 'fog-roll-south' : ''}`} aria-hidden="true" />
           <span className="unknown-cloud" aria-hidden="true" />
         </span>
         <span aria-hidden="true" className="unknown-label absolute inset-x-0 top-[22%] flex flex-col items-center text-center font-serif text-[#c9d2dc]">
@@ -302,19 +329,6 @@ function FogLand({ id, name, active, ratio, onSelect }: { id: string; name: stri
       </button>
     </li>
   )
-}
-
-function assignFogs(links: AtlasLink[], ratio: number) {
-  const assigned = new Map<string, string>()
-  const used = new Set<string>()
-  for (const link of links) {
-    if (!link.unknown) continue
-    const preferred = (FOGS as readonly string[]).includes(link.toId) ? link.toId : fogFor(link.fromId, link.toId, ratio)
-    const fog = used.has(preferred) ? FOGS.find((id) => !used.has(id)) ?? preferred : preferred
-    used.add(fog)
-    assigned.set(link.id, fog)
-  }
-  return assigned
 }
 
 function Ship({
@@ -341,23 +355,7 @@ function Ship({
   )
 }
 
-function fogFor(fromId: string, avoidId: string, ratio: number) {
-  const from = center(fromId, ratio)
-  const avoid = center(avoidId, ratio)
-  const ranked = FOGS.map((id) => {
-    const spot = center(id, ratio)
-    return {
-      id,
-      near: (spot.x - from.x) ** 2 + (spot.y - from.y) ** 2,
-      away: (spot.x - avoid.x) ** 2 + (spot.y - avoid.y) ** 2,
-    }
-  }).sort((a, b) => a.near - b.near)
-  const [nearest, other] = ranked
-  return nearest.away < 900 ? other.id : nearest.id
-}
-
-function placeFor(id: string, ratio: number) {
-  const anchor = ANCHORS[id] ?? { x: 50, y: 78, size: 14 }
+function placeFor(anchor: Spot, ratio: number) {
   const width = Math.min(anchor.size / Math.max(ratio, 0.75), 22)
   const height = width * ratio
   return {
@@ -371,11 +369,12 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
 
-function pathBetween(fromId: string, toId: string | null, ratio: number): string | null {
-  if (!toId) return null
-  const start = edgeToward(fromId, toId, ratio)
-  const end = edgeToward(toId, fromId, ratio)
-  if (!start || !end) return null
+function pathBetween(spots: Spots, fromId: string, toId: string, ratio: number): string | null {
+  const from = spots.get(fromId)
+  const to = spots.get(toId)
+  if (!from || !to) return null
+  const start = edgeToward(from, to, ratio)
+  const end = edgeToward(to, from, ratio)
   const midY = (start.y + end.y) / 2
   const bow = Math.min(14, Math.hypot(end.x - start.x, end.y - start.y) * 0.2)
   const bend = midY < 48 ? bow : -bow
@@ -384,11 +383,10 @@ function pathBetween(fromId: string, toId: string | null, ratio: number): string
   return `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`
 }
 
-function edgeToward(fromId: string, toId: string, ratio: number): { x: number; y: number } | null {
-  const from = center(fromId, ratio)
-  const to = center(toId, ratio)
-  const place = placeFor(fromId, ratio)
-  if (!from || !to || !place) return null
+function edgeToward(fromSpot: Spot, toSpot: Spot, ratio: number): { x: number; y: number } {
+  const from = center(fromSpot, ratio)
+  const to = center(toSpot, ratio)
+  const place = placeFor(fromSpot, ratio)
   const dx = to.x - from.x
   const dy = to.y - from.y
   const halfX = place.width / 2
@@ -399,8 +397,8 @@ function edgeToward(fromId: string, toId: string, ratio: number): { x: number; y
   return { x: from.x + dx * scale, y: from.y + dy * scale }
 }
 
-function center(id: string, ratio: number): { x: number; y: number } {
-  const place = placeFor(id, ratio)
+function center(spot: Spot, ratio: number): { x: number; y: number } {
+  const place = placeFor(spot, ratio)
   return {
     x: place.left + place.width / 2,
     y: place.top + (place.width * ratio) / 2,

@@ -3,7 +3,7 @@ import { createDb, enrichmentJobs } from '@bookbound/db'
 import { eq } from 'drizzle-orm'
 import { loadEnv } from '@bookbound/shared/env'
 import { enrichBook } from './enrichment/enrich'
-import { resolveMode } from '@bookbound/shared/llm'
+import { embeddingMode, resolveMode } from '@bookbound/shared/llm'
 
 loadEnv(import.meta.url)
 
@@ -17,8 +17,8 @@ process.on('SIGTERM', () => {
 
 console.log(`Enrichment worker starting in ${resolveMode()} mode`)
 if (resolveMode() === 'gemini') console.log(`Tagging with ${process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'}`)
-if ((resolveMode() === 'anthropic' || resolveMode() === 'gemini') && !process.env.OPENAI_API_KEY) {
-  console.log('Embeddings are using the local fixture because OPENAI_API_KEY is not set.')
+if (embeddingMode() === 'fixture' && resolveMode() !== 'fixture') {
+  console.log('Embeddings are using the local fixture because no embedding key is set.')
 }
 
 const connection = await waitForDb()

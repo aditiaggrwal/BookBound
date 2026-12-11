@@ -132,8 +132,39 @@ export const bridges = pgTable('bridges', {
   explanationSource: text('explanation_source').notNull(),
   anchorLand: text('anchor_land'),
   targetLand: text('target_land'),
+  anchorLandId: text('anchor_land_id'),
+  targetLandId: text('target_land_id'),
   status: text('status').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const lands = pgTable('lands', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  biome: text('biome').notNull(),
+  x: real('x').notNull(),
+  y: real('y').notNull(),
+  nameOverridden: boolean('name_overridden').notNull().default(false),
+  positionOverridden: boolean('position_overridden').notNull().default(false),
+  namedBookIds: jsonb('named_book_ids').$type<string[]>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const landBooks = pgTable('land_books', {
+  userId: text('user_id').notNull(),
+  bookId: text('book_id').notNull(),
+  landId: text('land_id').notNull(),
+})
+
+export const atlases = pgTable('atlases', {
+  userId: text('user_id').primaryKey(),
+  signature: text('signature').notNull(),
+  embeddingModel: text('embedding_model').notNull(),
+  changes: jsonb('changes').$type<string[]>().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
@@ -148,6 +179,9 @@ export const schema = {
   enrichmentJobs,
   tagReviews,
   bridges,
+  lands,
+  landBooks,
+  atlases,
 }
 
 export const claimJobSql = sql`

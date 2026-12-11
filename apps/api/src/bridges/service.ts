@@ -1,11 +1,10 @@
 import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
-import { bookEmbeddings, bookTags, books, bridges, userBooks } from '@bookbound/db'
+import { bookEmbeddings, bookTags, books, bridges, lands, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import {
   commonnessWeight,
   DEFAULT_SURPRISE,
   isPlaceholderPhrase,
-  moodLandOf,
   type PhraseWeight,
   rankCandidates,
   type BridgeBook,
@@ -16,6 +15,7 @@ import {
 } from '@bookbound/shared'
 import { HttpError } from '../http'
 import { explainBridge } from './explain'
+import { landsOf, syncLands } from '../atlas/lands'
 
 const CATALOG_CANDIDATES = 60
 const ANCHOR_MIN_RATING = 4
@@ -24,7 +24,8 @@ const SETTLED: BridgeStatus[] = ['saved', 'crossed', 'dismissed']
 
 type LoadedBook = BridgeBook & { description: string | null; landName: string | null }
 
-async function loadBooks(db: Database, ids: string[]): Promise<Map<string, LoadedBook>> {
+// Lands are the reader's stored lands, so a book from the wider catalog has none.
+async function loadBooks(db: Database, userId: string, ids: string[]): Promise<Map<string, LoadedBook>> {
   const out = new Map<string, LoadedBook>()
   if (ids.length === 0) return out
   const [bookRows, tagRows, vectorRows] = await Promise.all([
@@ -35,6 +36,7 @@ async function loadBooks(db: Database, ids: string[]): Promise<Map<string, Loade
       .where(and(inArray(bookTags.bookId, ids), isNull(bookTags.userId))),
     db.select().from(bookEmbeddings).where(inArray(bookEmbeddings.bookId, ids)),
   ])
+  const landOf = await landsOf(db, userId, ids)
   const tags = new Map<string, LoadedBook['tags']>()
   for (const tag of tagRows) {
     const list = tags.get(tag.bookId) ?? []
@@ -44,14 +46,16 @@ async function loadBooks(db: Database, ids: string[]): Promise<Map<string, Loade
     tags.set(tag.bookId, list)
   }
   const vectors = new Map<string, BridgeVectors>()
+  const modelOf = new Map<string, string>()
   for (const row of vectorRows) {
+    modelOf.set(row.bookId, row.model)
     const entry = vectors.get(row.bookId) ?? {}
     entry[row.axis as TagAxis | 'combined'] = row.embedding
     vectors.set(row.bookId, entry)
   }
   for (const book of bookRows) {
     const bookTagsFor = tags.get(book.id) ?? []
-    const land = moodLandOf({ id: book.id, title: book.title, authors: book.authors, coverUrl: book.coverUrl, tags: bookTagsFor })
+    const land = landOf.get(book.id)
     out.set(book.id, {
       id: book.id,
       title: book.title,
@@ -63,6 +67,7 @@ async function loadBooks(db: Database, ids: string[]): Promise<Map<string, Loade
       landName: land?.name ?? null,
       tags: bookTagsFor,
       vectors: vectors.get(book.id) ?? {},
+      vectorModel: modelOf.get(book.id) ?? null,
     })
   }
   return out
@@ -99,7 +104,7 @@ export async function bridgeAnchors(db: Database, userId: string) {
     .from(userBooks)
     .innerJoin(books, eq(books.id, userBooks.bookId))
     .where(and(eq(userBooks.userId, userId), eq(userBooks.shelf, 'read'), sql`${userBooks.rating} >= ${ANCHOR_MIN_RATING}`))
-  const loaded = await loadBooks(db, rows.map((row) => row.bookId))
+  const loaded = await loadBooks(db, userId, rows.map((row) => row.bookId))
   return rows
     .filter((row) => ready(loaded.get(row.bookId)))
     .map((row) => ({ bookId: row.bookId, title: row.title, authors: row.authors, coverUrl: row.coverUrl, rating: row.rating }))
@@ -117,13 +122,15 @@ export type GenerateResult = { bridge: BridgeView } | { bridge: null; message: s
 
 export async function generateBridge(db: Database, userId: string, options: GenerateOptions = {}): Promise<GenerateResult> {
   const surprise = options.surprise ?? DEFAULT_SURPRISE
+  // Lands must be current so the familiar-or-strange nudge compares the reader's real lands.
+  await syncLands(db, userId)
   const library = await db.select().from(userBooks).where(eq(userBooks.userId, userId))
   const anchors = library.filter((entry) => entry.shelf === 'read' && (entry.rating ?? 0) >= ANCHOR_MIN_RATING)
 
   let anchorEntry = options.anchorBookId ? anchors.find((entry) => entry.bookId === options.anchorBookId) : undefined
   if (options.anchorBookId && !anchorEntry) throw new HttpError('Pick a book you have read and rated 4 or 5 stars.', 400)
 
-  const anchorBooks = await loadBooks(db, anchors.map((entry) => entry.bookId))
+  const anchorBooks = await loadBooks(db, userId, anchors.map((entry) => entry.bookId))
   if (!anchorEntry) {
     const usable = anchors.filter((entry) => ready(anchorBooks.get(entry.bookId)))
     const fives = usable.filter((entry) => (entry.rating ?? 0) >= 5)
@@ -146,7 +153,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   // Suggestions come from the user's own to-read shelf first; the wider catalog only when that shelf has nothing left.
   const shelfIds = library.filter((entry) => entry.shelf === 'to-read' && !exclude.has(entry.bookId)).map((entry) => entry.bookId)
   const weight = await phraseWeight(db)
-  const shelfBooks = [...(await loadBooks(db, shelfIds)).values()].filter(ready)
+  const shelfBooks = [...(await loadBooks(db, userId, shelfIds)).values()].filter(ready)
   let ranked = rankCandidates(anchor, shelfBooks, { surprise, exclude, weight })
   let fromShelf = true
   if (shelfBooks.length === 0) {
@@ -155,10 +162,10 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     const nearest = await db
       .select({ bookId: bookEmbeddings.bookId })
       .from(bookEmbeddings)
-      .where(and(eq(bookEmbeddings.axis, 'combined'), libraryIds.length > 0 ? notInArray(bookEmbeddings.bookId, libraryIds) : undefined))
+      .where(and(eq(bookEmbeddings.axis, 'combined'), eq(bookEmbeddings.model, anchor.vectorModel ?? ''), libraryIds.length > 0 ? notInArray(bookEmbeddings.bookId, libraryIds) : undefined))
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
-    const catalog = [...(await loadBooks(db, nearest.map((row) => row.bookId))).values()].filter(ready)
+    const catalog = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready)
     ranked = rankCandidates(anchor, catalog, { surprise, exclude, weight })
   }
 
@@ -186,6 +193,8 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     explanationSource: written.source,
     anchorLand: anchor.landName,
     targetLand: target.landName,
+    anchorLandId: anchor.landId,
+    targetLandId: target.landId,
     updatedAt: now,
   }
   const [row] = await db
@@ -231,6 +240,11 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
   ])
   const byId = new Map(bookRows.map((book) => [book.id, book]))
   const shelf = new Map(shelfRows.map((entry) => [entry.bookId, entry]))
+  // A land may have been renamed since the bridge was made, so names come from the land itself when it still exists.
+  const landIds = [...new Set(rows.flatMap((row) => [row.anchorLandId, row.targetLandId]).filter((id): id is string => id !== null))]
+  const landNames = new Map(
+    landIds.length ? (await db.select({ id: lands.id, name: lands.name }).from(lands).where(inArray(lands.id, landIds))).map((land) => [land.id, land.name]) : [],
+  )
   return rows.flatMap((row) => {
     const anchor = byId.get(row.anchorBookId)
     const target = byId.get(row.targetBookId)
@@ -250,7 +264,8 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
           title: anchor.title,
           authors: anchor.authors,
           coverUrl: anchor.coverUrl,
-          land: row.anchorLand,
+          land: (row.anchorLandId && landNames.get(row.anchorLandId)) || row.anchorLand,
+          landId: row.anchorLandId,
           rating: shelf.get(anchor.id)?.rating ?? null,
         },
         target: {
@@ -258,7 +273,8 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
           title: target.title,
           authors: target.authors,
           coverUrl: target.coverUrl,
-          land: row.targetLand,
+          land: (row.targetLandId && landNames.get(row.targetLandId)) || row.targetLand,
+          landId: row.targetLandId,
           rating: shelf.get(target.id)?.rating ?? null,
           onShelf: shelf.get(target.id)?.shelf === 'to-read',
         },

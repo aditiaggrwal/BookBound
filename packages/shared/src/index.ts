@@ -49,3 +49,23 @@ export type {
   PhraseWeight,
   RankedCandidate,
 } from './bridge'
+export {
+  BIOMES,
+  borderLinks,
+  nearestLand,
+  buildAtlas,
+  centroidOf,
+  clusterBooks,
+  distinctiveWords,
+  joinThreshold,
+  LAND_SLOTS,
+  layoutGroups,
+  MAX_LANDS,
+  MIN_LAND_BOOKS,
+  moodVector,
+  nameGroups,
+  RENAME_DRIFT,
+  UNKNOWN_SLOTS,
+  updateAtlas,
+} from './lands'
+export type { AtlasPlan, Biome, Border, Cluster, LandBook, LandTag, PlannedLand, Slot, StoredLand } from './lands'

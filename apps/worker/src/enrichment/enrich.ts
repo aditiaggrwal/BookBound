@@ -3,12 +3,12 @@ import { bookEmbeddings, bookTags, books, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import { fetchOpenLibraryWork, lookupGoogleBooks, searchOpenLibrary } from '@bookbound/shared/catalog'
 import type { TagAxis, TagSets } from '@bookbound/shared'
-import { EMBEDDING_AXES } from '@bookbound/shared'
-import { completeJson, embedText, resolveMode } from '@bookbound/shared/llm'
+import { completeJson, embedTexts, resolveMode } from '@bookbound/shared/llm'
 import {
   PROMPT_VERSION,
   TAGGING_PROMPT,
   citeTags,
+  embeddingTexts,
   extractJson,
   fixturePrivateTags,
   fixtureTags,
@@ -131,27 +131,19 @@ export async function enrichBook(db: Database, bookId: string): Promise<void> {
     })),
   )
 
-  const embeddingInputs: Array<{ axis: (typeof EMBEDDING_AXES)[number]; text: string }> = [
-    ...AXES.map((axis) => ({ axis, text: tags[axis].map((phrase) => phrase.phrase).join('; ') })),
-    { axis: 'combined' as const, text: `${description}\n${AXES.flatMap((axis) => tags[axis].map((phrase) => phrase.phrase)).join('; ')}` },
-  ]
-  const vectors: Array<{
-    id: string
-    bookId: string
-    axis: (typeof EMBEDDING_AXES)[number]
-    embedding: number[]
-    model: string
-  }> = []
-  for (const input of embeddingInputs) {
-    const embedded = await embedText(input.text)
-    vectors.push({
-      id: crypto.randomUUID(),
-      bookId,
-      axis: input.axis,
-      embedding: embedded.vector,
-      model: embedded.model,
-    })
-  }
+  const inputs = embeddingTexts(description, {
+    atmosphere: tags.atmosphere.map((phrase) => phrase.phrase),
+    style: tags.style.map((phrase) => phrase.phrase),
+    idea: tags.idea.map((phrase) => phrase.phrase),
+  })
+  const embedded = await embedTexts(inputs.map((input) => input.text))
+  const vectors = inputs.map((input, index) => ({
+    id: crypto.randomUUID(),
+    bookId,
+    axis: input.axis,
+    embedding: embedded[index]!.vector,
+    model: embedded[index]!.model,
+  }))
 
   await db.transaction(async (tx) => {
     await tx.delete(bookTags).where(and(eq(bookTags.bookId, bookId), isNull(bookTags.userId)))

@@ -9,6 +9,7 @@
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/run.mjs test",
     "typecheck": "node scripts/run.mjs typecheck",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:reembed": "pnpm --filter @bookbound/worker reembed"
   }
 }

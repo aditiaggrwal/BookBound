@@ -33,7 +33,7 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
     signal: AbortSignal.timeout(timeoutMs),
   })
   if (!response.ok) {
-    const detail = (await response.text()).slice(0, 240)
+    const detail = (await response.text()).slice(0, 600)
     throw new Error(`The language model returned ${response.status}. ${detail}`)
   }
   return response.json()
@@ -102,17 +102,88 @@ export async function completeJson(system: string, user: string, options: { time
   return text
 }
 
-export async function embedText(text: string): Promise<{ vector: number[]; model: string }> {
+export type Embedding = { vector: number[]; model: string }
+
+const GEMINI_EMBEDDING_MODEL = 'gemini-embedding-001'
+const GEMINI_BATCH = 20
+
+export function embeddingMode(): 'openai' | 'gemini' | 'fixture' {
   const mode = resolveMode()
-  if (mode === 'fixture' || mode === 'gemini' || (mode === 'anthropic' && !process.env.OPENAI_API_KEY)) {
-    return { vector: fixtureEmbedding(text), model: 'fixture-hash' }
+  if (mode === 'openai') return 'openai'
+  if (mode === 'gemini') return 'gemini'
+  if (mode === 'anthropic' && process.env.OPENAI_API_KEY) return 'openai'
+  return 'fixture'
+}
+
+function normalize(vector: number[]): number[] {
+  const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0)) || 1
+  return vector.map((value) => value / norm)
+}
+
+async function withRetry<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await run()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      const limited = / 429 /.test(message)
+      if (attempt >= 6 || !(limited || / (500|503) /.test(message))) throw error
+      // Rate limits are per minute, so wait long enough for the window to roll over.
+      const wait = limited ? Math.min(65_000, 15_000 * (attempt + 1)) : 2_000 * 2 ** attempt
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
   }
-  const payload = await postJson(
-    'https://api.openai.com/v1/embeddings',
-    { authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ''}` },
-    { model: 'text-embedding-3-small', input: text.slice(0, 8000), dimensions: EMBEDDING_DIM },
+}
+
+// Embeds many texts at once. Order is kept. Gemini vectors are cut to EMBEDDING_DIM and renormalized.
+export async function embedTexts(texts: string[]): Promise<Embedding[]> {
+  const mode = embeddingMode()
+  if (mode === 'fixture') return texts.map((text) => ({ vector: fixtureEmbedding(text), model: 'fixture-hash' }))
+  if (mode === 'gemini') {
+    const out: Embedding[] = []
+    for (let start = 0; start < texts.length; start += GEMINI_BATCH) {
+      const chunk = texts.slice(start, start + GEMINI_BATCH)
+      const payload = await withRetry(() =>
+        postJson(
+          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_EMBEDDING_MODEL}:batchEmbedContents`,
+          { 'x-goog-api-key': process.env.GEMINI_API_KEY ?? '' },
+          {
+            requests: chunk.map((text) => ({
+              model: `models/${GEMINI_EMBEDDING_MODEL}`,
+              content: { parts: [{ text: text.slice(0, 8000) }] },
+              outputDimensionality: EMBEDDING_DIM,
+              taskType: 'SEMANTIC_SIMILARITY',
+            })),
+          },
+        ),
+      )
+      const embeddings = (payload as { embeddings?: Array<{ values?: number[] }> }).embeddings ?? []
+      if (embeddings.length !== chunk.length) throw new Error('The embedding model returned the wrong number of vectors.')
+      for (const embedding of embeddings) {
+        if (!embedding.values || embedding.values.length !== EMBEDDING_DIM) throw new Error('The embedding model returned an unexpected vector.')
+        out.push({ vector: normalize(embedding.values), model: GEMINI_EMBEDDING_MODEL })
+      }
+    }
+    return out
+  }
+  const payload = await withRetry(() =>
+    postJson(
+      'https://api.openai.com/v1/embeddings',
+      { authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ''}` },
+      { model: 'text-embedding-3-small', input: texts.map((text) => text.slice(0, 8000)), dimensions: EMBEDDING_DIM },
+    ),
   )
-  const vector = (payload as { data?: Array<{ embedding?: number[] }> }).data?.[0]?.embedding
-  if (!vector || vector.length !== EMBEDDING_DIM) throw new Error('The embedding model returned an unexpected vector.')
-  return { vector, model: 'text-embedding-3-small' }
+  const data = (payload as { data?: Array<{ embedding?: number[]; index?: number }> }).data ?? []
+  const ordered = [...data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+  if (ordered.length !== texts.length) throw new Error('The embedding model returned the wrong number of vectors.')
+  return ordered.map((item) => {
+    if (!item.embedding || item.embedding.length !== EMBEDDING_DIM) throw new Error('The embedding model returned an unexpected vector.')
+    return { vector: item.embedding, model: 'text-embedding-3-small' }
+  })
+}
+
+export async function embedText(text: string): Promise<Embedding> {
+  const [embedding] = await embedTexts([text])
+  if (!embedding) throw new Error('The embedding model returned no vector.')
+  return embedding
 }

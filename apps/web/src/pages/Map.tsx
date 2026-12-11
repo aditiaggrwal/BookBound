@@ -16,8 +16,20 @@ type MapMember = {
 type MapLand = {
   id: string
   name: string
+  biome: string
+  x: number
+  y: number
   books: MapMember[]
   unread: MapMember[]
+}
+
+type MapUnknown = {
+  id: string
+  name: string
+  x: number
+  y: number
+  nearId: string | null
+  bookCount: number
 }
 
 type LinkBook = MapMember & { unread: boolean }
@@ -37,7 +49,10 @@ type MapPayload = {
   libraryCount: number
   unreadCount: number
   placedCount: number
+  charting: number
+  changes: string[]
   lands: MapLand[]
+  unknown: MapUnknown[]
   forming: MapMember[]
   links: LandLink[]
 }
@@ -95,7 +110,15 @@ export function MapPage() {
       : null
   const selectedLink = links.find((link) => link.id === selectedLinkId && link.unknown) ?? null
   const shores = selected.length === 2 ? [] : selectedLink ? [selectedLink] : links.filter((link) => link.unknown)
-  const shown = [...(pair ? [pair] : []), ...shores]
+  // One land selected: show the paths to the lands it shares the most border books with.
+  const neighbours =
+    selected.length === 1
+      ? links
+          .filter((link) => !link.unknown && (link.fromLandId === selected[0].id || link.toLandId === selected[0].id))
+          .slice(0, 3)
+      : []
+  const shown = [...(pair ? [pair] : []), ...neighbours, ...shores]
+  const changes = useNewChanges(payload?.changes ?? [])
   const active = kept ?? waiting?.bridge ?? null
 
   return (
@@ -106,7 +129,16 @@ export function MapPage() {
       >
         {payload ? (
           <Atlas
-            lands={lands.map((land) => ({ id: land.id, name: land.name, count: land.books.length, unread: land.unread.length }))}
+            lands={lands.map((land) => ({
+              id: land.id,
+              name: land.name,
+              biome: land.biome,
+              x: land.x,
+              y: land.y,
+              count: land.books.length,
+              unread: land.unread.length,
+            }))}
+            unknown={(payload.unknown ?? []).map((land) => ({ id: land.id, name: land.name, x: land.x, y: land.y }))}
             selectedIds={selected.map((land) => land.id)}
             onSelect={(id) => {
               setSelectedLinkId(null)
@@ -146,7 +178,28 @@ export function MapPage() {
         ) : null}
         {payload && lands.length === 0 ? (
           <div className="absolute inset-x-4 top-4 z-40 max-w-md">
-            <Notice>No lands yet. Lands rise when several books you have read share a mood.</Notice>
+            <Notice>
+              {payload.charting > 0
+                ? `Still charting ${payload.charting} ${payload.charting === 1 ? 'book' : 'books'}. Lands rise once they are tagged.`
+                : 'No lands yet. Lands rise when several books you have read share a mood.'}
+            </Notice>
+          </div>
+        ) : null}
+        {payload && lands.length > 0 && changes.items.length > 0 ? (
+          <div className="absolute left-4 top-4 z-40 max-w-sm rounded-2xl border border-[#c9d2dc]/30 bg-[#0e1726]/90 px-4 py-3 text-sm text-[#dfe6ee] backdrop-blur-md">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">Since your last visit</p>
+                <ul className="mt-1.5 list-none space-y-0.5 p-0">
+                  {changes.items.map((change) => (
+                    <li key={change}>{change}</li>
+                  ))}
+                </ul>
+              </div>
+              <button type="button" onClick={changes.dismiss} aria-label="Dismiss map changes" className="min-h-8 px-1 text-[#c9d2dc] hover:text-white">
+                ×
+              </button>
+            </div>
           </div>
         ) : null}
         <SelectionPanel selected={selected} pair={pair} link={selectedLink} onClose={clear} />
@@ -167,6 +220,29 @@ export function MapPage() {
       </aside>
     </div>
   )
+}
+
+// Map changes are shown until dismissed, and only once per set of changes.
+function useNewChanges(changes: string[]) {
+  const key = changes.join('|')
+  const [dismissed, setDismissed] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('bb-map-changes-seen')
+    } catch {
+      return null
+    }
+  })
+  return {
+    items: key && key !== dismissed ? changes : [],
+    dismiss: () => {
+      setDismissed(key)
+      try {
+        window.localStorage.setItem('bb-map-changes-seen', key)
+      } catch {
+        // Private browsing can refuse storage; the notice just comes back next time.
+      }
+    },
+  }
 }
 
 function SideCard({ children, className = '' }: { children?: ReactNode; className?: string }) {

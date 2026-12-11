@@ -31,6 +31,8 @@ export type BridgeBook = {
   landId: string | null
   tags: BridgeTag[]
   vectors: BridgeVectors
+  // Vectors from different embedding models are not comparable, so a pair across models scores on phrases alone.
+  vectorModel?: string | null
 }
 
 export type BridgeConnection = {
@@ -58,6 +60,7 @@ export type BridgeEnd = {
   authors: string[]
   coverUrl: string | null
   land: string | null
+  landId: string | null
   rating: number | null
 }
 
@@ -99,6 +102,10 @@ export function phraseOverlap(left: string, right: string): number {
 }
 
 export function cosine(left: number[] | undefined, right: number[] | undefined): number {
+  return vectorCosine(left, right)
+}
+
+function vectorCosine(left: number[] | undefined, right: number[] | undefined): number {
   if (!left || !right || left.length === 0 || left.length !== right.length) return 0
   let dot = 0
   let leftNorm = 0
@@ -160,6 +167,8 @@ export function scoreCandidate(
   weight: PhraseWeight = () => 1,
 ): RankedCandidate | null {
   if (target.thin || target.id === anchor.id) return null
+  const sameSpace = (anchor.vectorModel ?? null) === (target.vectorModel ?? null)
+  const cosine = (left: number[] | undefined, right: number[] | undefined) => (sameSpace ? vectorCosine(left, right) : 0)
   const pairs = BRIDGE_AXES.map((axis) => bestPair(anchor, target, axis, weight))
   const axisScores = {} as Record<TagAxis, number>
   BRIDGE_AXES.forEach((axis, index) => {
