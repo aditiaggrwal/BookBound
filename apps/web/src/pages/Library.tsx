@@ -24,8 +24,9 @@ const shelfLabel: Record<string, string> = {
   'did-not-finish': 'Did not finish',
 }
 
-export function LibraryPage() {
+export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
   const [params] = useSearchParams()
+  const query = params.get('q')?.trim() ?? ''
   const location = useLocation()
   const note = (location.state as { note?: string } | null)?.note
   const batchId = params.get('batch')
@@ -38,7 +39,9 @@ export function LibraryPage() {
 
   async function load(nextOffset: number, replace: boolean) {
     const [page, librarySummary, batch] = await Promise.all([
-      api<{ books: LibraryBook[]; total: number }>(`/api/library?offset=${nextOffset}&limit=100`),
+      api<{ books: LibraryBook[]; total: number }>(
+        `/api/library?offset=${nextOffset}&limit=100${shelf ? `&shelf=${shelf}` : ''}${query ? `&q=${encodeURIComponent(query)}` : ''}`,
+      ),
       api<{ ratedCount: number }>('/api/library/summary'),
       batchId ? api<BatchSummary>(`/api/import/batches/${batchId}`) : Promise.resolve(null),
     ])
@@ -51,7 +54,7 @@ export function LibraryPage() {
 
   useEffect(() => {
     void load(0, true).catch((caught) => setError(caught instanceof ApiError ? caught.message : 'Your library could not be loaded.'))
-  }, [batchId])
+  }, [batchId, shelf, query])
 
   const tagging = books?.some((book) => book.enrichment === 'tagging') ?? false
   useEffect(() => {
@@ -84,8 +87,14 @@ export function LibraryPage() {
 
   return (
     <div>
-      <h1 className="font-serif text-4xl">Your library</h1>
-      <p className="mt-3 max-w-2xl text-muted">Gemini reads each description and writes the tags. This list is your library so far.</p>
+      <h1 className="font-serif text-4xl">{query ? `Books matching “${query}”` : shelf === 'to-read' ? 'In the mist' : 'Your library'}</h1>
+      <p className="mt-3 max-w-2xl text-muted">
+        {query
+          ? `${total === 1 ? '1 book' : `${total} books`} in your library by title or author.`
+          : shelf === 'to-read'
+            ? 'Every book you have not read yet. Each one is somewhere to explore, not a debt.'
+            : 'Gemini reads each description and writes the tags. This list is your library so far.'}
+      </p>
       {books && books.length > 0 && ratedCount < 15 ? (
         <p className="mt-4 font-serif text-lg italic text-amber">Early library: it grows as you read.</p>
       ) : null}
@@ -101,7 +110,12 @@ export function LibraryPage() {
         </div>
       ) : null}
       {books === null ? <div className="mt-6"><SkeletonRows /></div> : null}
-      {books && books.length === 0 ? (
+      {books && books.length === 0 && (query || shelf) ? (
+        <Card className="mt-6">
+          <p>{query ? 'Nothing in your library matches that.' : 'Nothing in the mist yet. Find a bridge to add one.'}</p>
+        </Card>
+      ) : null}
+      {books && books.length === 0 && !query && !shelf ? (
         <Card className="mt-6">
           <p>Nothing here yet. Upload a Goodreads export, or start from three books you love.</p>
           <div className="mt-4 flex flex-wrap gap-3">
@@ -140,6 +154,11 @@ export function LibraryPage() {
                     </select>
                   </label>
                   <TagLine book={book} onRetry={() => void retry(book)} />
+                  {book.shelf === 'read' && (book.rating ?? 0) >= 4 && book.enrichment === 'ready' ? (
+                    <Link to={`/bridge?anchor=${book.bookId}`} className="mt-3 inline-block text-sm text-amber">
+                      Find a bridge from here
+                    </Link>
+                  ) : null}
                 </div>
               </div>
             </Card>

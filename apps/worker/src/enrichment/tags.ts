@@ -1,4 +1,4 @@
-import type { TagAxis, TagPhrase, TagSets } from '@bookbound/shared'
+import type { EmbeddingAxis, TagAxis, TagPhrase, TagSets } from '@bookbound/shared'
 
 export const PROMPT_VERSION = 1
 export const USABLE_CONFIDENCE = 0.6
@@ -143,4 +143,12 @@ export function fixturePrivateTags(review: string): Array<TagPhrase & { axis: Ta
     if (!foldText(review).includes(foldText(evidence))) return []
     return [{ axis: 'idea' as const, phrase, confidence: 0.7, evidence }]
   })
+}
+
+// The texts a book's four vectors are built from: one per tag axis, plus the description with every phrase.
+export function embeddingTexts(description: string, phrases: Record<TagAxis, string[]>): Array<{ axis: EmbeddingAxis; text: string }> {
+  return [
+    ...AXES.map((axis) => ({ axis, text: phrases[axis].join('; ') })),
+    { axis: 'combined' as const, text: `${description}\n${AXES.flatMap((axis) => phrases[axis]).join('; ')}` },
+  ]
 }

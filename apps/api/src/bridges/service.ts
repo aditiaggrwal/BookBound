@@ -1,0 +1,382 @@
+import { and, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
+import { bookEmbeddings, bookTags, books, bridges, userBooks } from '@bookbound/db'
+import type { Database } from '@bookbound/db'
+import {
+  commonnessWeight,
+  DEFAULT_SURPRISE,
+  isPlaceholderPhrase,
+  type PhraseWeight,
+  rankCandidates,
+  type BridgeBook,
+  type BridgeStatus,
+  type BridgeVectors,
+  type BridgeView,
+  type TagAxis,
+} from '@bookbound/shared'
+import { HttpError } from '../http'
+import { explainBridge } from './explain'
+import { landsOf, nearestLandsFor, syncLands } from '../atlas/lands'
+
+const CATALOG_CANDIDATES = 60
+const ANCHOR_MIN_RATING = 4
+// Bridges in these states have done their job; their targets are not offered again.
+const SETTLED: BridgeStatus[] = ['saved', 'crossed', 'dismissed']
+
+type LoadedBook = BridgeBook & { description: string | null; landName: string | null }
+
+// Lands are the reader's stored lands, so a book from the wider catalog has none.
+async function loadBooks(db: Database, userId: string, ids: string[]): Promise<Map<string, LoadedBook>> {
+  const out = new Map<string, LoadedBook>()
+  if (ids.length === 0) return out
+  const [bookRows, tagRows, vectorRows] = await Promise.all([
+    db.select().from(books).where(inArray(books.id, ids)),
+    db
+      .select()
+      .from(bookTags)
+      .where(and(inArray(bookTags.bookId, ids), isNull(bookTags.userId))),
+    db.select().from(bookEmbeddings).where(inArray(bookEmbeddings.bookId, ids)),
+  ])
+  const landOf = await landsOf(db, userId, ids)
+  const tags = new Map<string, LoadedBook['tags']>()
+  for (const tag of tagRows) {
+    const list = tags.get(tag.bookId) ?? []
+    // Placeholder phrases left by fixture tagging are not real tags, so they are never cited.
+    const usable = tag.usable && !isPlaceholderPhrase(tag.phrase)
+    list.push({ axis: tag.axis, phrase: tag.phrase, confidence: tag.confidence, evidence: tag.evidence, usable })
+    tags.set(tag.bookId, list)
+  }
+  const vectors = new Map<string, BridgeVectors>()
+  const modelOf = new Map<string, string>()
+  for (const row of vectorRows) {
+    modelOf.set(row.bookId, row.model)
+    const entry = vectors.get(row.bookId) ?? {}
+    entry[row.axis as TagAxis | 'combined'] = row.embedding
+    vectors.set(row.bookId, entry)
+  }
+  for (const book of bookRows) {
+    const bookTagsFor = tags.get(book.id) ?? []
+    const land = landOf.get(book.id)
+    out.set(book.id, {
+      id: book.id,
+      title: book.title,
+      authors: book.authors,
+      coverUrl: book.coverUrl,
+      description: book.description,
+      thin: book.thin,
+      landId: land?.id ?? null,
+      landName: land?.name ?? null,
+      tags: bookTagsFor,
+      vectors: vectors.get(book.id) ?? {},
+      vectorModel: modelOf.get(book.id) ?? null,
+    })
+  }
+  return out
+}
+
+const WEIGHT_TTL_MS = 10 * 60 * 1000
+let weightCache: { at: number; weight: PhraseWeight } | null = null
+
+// Shared tags are weighed by how rare they are across every tagged book, so a phrase on a sixth of the catalog
+// does not beat a specific one.
+async function phraseWeight(db: Database): Promise<PhraseWeight> {
+  if (weightCache && Date.now() - weightCache.at < WEIGHT_TTL_MS) return weightCache.weight
+  const rows = await db
+    .select({ phrase: bookTags.phrase, books: sql<number>`count(distinct ${bookTags.bookId})::int` })
+    .from(bookTags)
+    .where(and(isNull(bookTags.userId), eq(bookTags.usable, true)))
+    .groupBy(bookTags.phrase)
+  const [total] = await db
+    .select({ books: sql<number>`count(distinct ${bookTags.bookId})::int` })
+    .from(bookTags)
+    .where(isNull(bookTags.userId))
+  const weight = commonnessWeight(new Map(rows.map((row) => [row.phrase, row.books])), total?.books ?? 0)
+  weightCache = { at: Date.now(), weight }
+  return weight
+}
+
+function ready(book: LoadedBook | undefined): book is LoadedBook {
+  return Boolean(book && !book.thin && book.vectors.combined && book.tags.some((tag) => tag.usable))
+}
+
+export async function bridgeAnchors(db: Database, userId: string) {
+  const rows = await db
+    .select({ bookId: userBooks.bookId, rating: userBooks.rating, title: books.title, authors: books.authors, coverUrl: books.coverUrl })
+    .from(userBooks)
+    .innerJoin(books, eq(books.id, userBooks.bookId))
+    .where(and(eq(userBooks.userId, userId), eq(userBooks.shelf, 'read'), sql`${userBooks.rating} >= ${ANCHOR_MIN_RATING}`))
+  const loaded = await loadBooks(db, userId, rows.map((row) => row.bookId))
+  return rows
+    .filter((row) => ready(loaded.get(row.bookId)))
+    .map((row) => ({ bookId: row.bookId, title: row.title, authors: row.authors, coverUrl: row.coverUrl, rating: row.rating }))
+    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.title.localeCompare(b.title))
+}
+
+export type GenerateOptions = {
+  anchorBookId?: string
+  skip?: string[]
+  surprise?: number
+  status?: 'waiting' | 'viewed'
+}
+
+export type GenerateResult = { bridge: BridgeView } | { bridge: null; message: string }
+
+export async function generateBridge(db: Database, userId: string, options: GenerateOptions = {}): Promise<GenerateResult> {
+  const surprise = options.surprise ?? DEFAULT_SURPRISE
+  // Lands must be current so the familiar-or-strange nudge compares the reader's real lands.
+  await syncLands(db, userId)
+  const library = await db.select().from(userBooks).where(eq(userBooks.userId, userId))
+  const anchors = library.filter((entry) => entry.shelf === 'read' && (entry.rating ?? 0) >= ANCHOR_MIN_RATING)
+
+  let anchorEntry = options.anchorBookId ? anchors.find((entry) => entry.bookId === options.anchorBookId) : undefined
+  if (options.anchorBookId && !anchorEntry) throw new HttpError('Pick a book you have read and rated 4 or 5 stars.', 400)
+
+  const anchorBooks = await loadBooks(db, userId, anchors.map((entry) => entry.bookId))
+  if (!anchorEntry) {
+    const usable = anchors.filter((entry) => ready(anchorBooks.get(entry.bookId)))
+    const fives = usable.filter((entry) => (entry.rating ?? 0) >= 5)
+    const pool = fives.length > 0 ? fives : usable
+    if (pool.length === 0) return { bridge: null, message: 'Rate a book you have read 4 or 5 stars, and a bridge can start from it.' }
+    anchorEntry = pool[Math.floor(Math.random() * pool.length)]
+  }
+  const anchor = anchorBooks.get(anchorEntry!.bookId)
+  if (!anchor || !ready(anchor)) {
+    return { bridge: null, message: 'That book is still being tagged, or has too little published text to start a bridge.' }
+  }
+
+  const settled = await db
+    .select({ targetBookId: bridges.targetBookId })
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), inArray(bridges.status, SETTLED)))
+  const exclude = new Set([anchor.id, ...(options.skip ?? []), ...settled.map((row) => row.targetBookId)])
+  for (const entry of library) if (entry.shelf !== 'to-read') exclude.add(entry.bookId)
+
+  // Suggestions come from the user's own to-read shelf first; the wider catalog only when that shelf has nothing left.
+  const shelfIds = library.filter((entry) => entry.shelf === 'to-read' && !exclude.has(entry.bookId)).map((entry) => entry.bookId)
+  const weight = await phraseWeight(db)
+  const shelfBooks = [...(await loadBooks(db, userId, shelfIds)).values()].filter(ready)
+  let ranked = rankCandidates(anchor, shelfBooks, { surprise, exclude, weight })
+  let fromShelf = true
+  if (shelfBooks.length === 0) {
+    fromShelf = false
+    const libraryIds = library.map((entry) => entry.bookId)
+    const nearest = await db
+      .select({ bookId: bookEmbeddings.bookId })
+      .from(bookEmbeddings)
+      .where(and(eq(bookEmbeddings.axis, 'combined'), eq(bookEmbeddings.model, anchor.vectorModel ?? ''), libraryIds.length > 0 ? notInArray(bookEmbeddings.bookId, libraryIds) : undefined))
+      .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
+      .limit(CATALOG_CANDIDATES)
+    const catalog = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready)
+    ranked = rankCandidates(anchor, catalog, { surprise, exclude, weight })
+  }
+
+  const best = ranked[0]
+  if (!best) {
+    return {
+      bridge: null,
+      message: fromShelf
+        ? `No book on your to-read shelf connects to ${anchor.title} yet. Try another anchor.`
+        : `Nothing in the catalog connects to ${anchor.title} yet. Try another anchor.`,
+    }
+  }
+  const target = best.book as LoadedBook
+
+  const explanation = await cachedExplanation(db, anchor.id, target.id)
+  const written = explanation ?? (await explainBridge({ anchor, target, connections: best.connections, looser: best.looser }))
+  const status = options.status ?? 'viewed'
+  const now = new Date()
+  const values = {
+    axis: best.axis,
+    phrases: best.connections,
+    surprise,
+    looser: best.looser,
+    explanation: written.text,
+    explanationSource: written.source,
+    anchorLand: anchor.landName,
+    targetLand: target.landName,
+    anchorLandId: anchor.landId,
+    targetLandId: target.landId,
+    updatedAt: now,
+  }
+  const [row] = await db
+    .insert(bridges)
+    .values({ id: crypto.randomUUID(), userId, anchorBookId: anchor.id, targetBookId: target.id, status, createdAt: now, ...values })
+    .onConflictDoUpdate({
+      target: [bridges.userId, bridges.anchorBookId, bridges.targetBookId],
+      set: { ...values, status: sql`case when ${bridges.status} in ('waiting', 'viewed') then ${status} else ${bridges.status} end` },
+    })
+    .returning()
+  if (!row) throw new Error('The bridge was not saved.')
+  // Only one bridge waits at a time. Overlapping requests (two tabs, quick clicks) each make one, so the
+  // newest wins and the rest move to history.
+  if (row.status === 'waiting') {
+    await db
+      .update(bridges)
+      .set({ status: 'viewed', updatedAt: now })
+      .where(and(eq(bridges.userId, userId), eq(bridges.status, 'waiting'), ne(bridges.id, row.id)))
+  }
+  return { bridge: await toView(db, userId, row) }
+}
+
+// Explanations do not mention the reader, so one written by the model for this pair is reused for everyone.
+async function cachedExplanation(db: Database, anchorId: string, targetId: string) {
+  const [row] = await db
+    .select({ text: bridges.explanation })
+    .from(bridges)
+    .where(and(eq(bridges.anchorBookId, anchorId), eq(bridges.targetBookId, targetId), eq(bridges.explanationSource, 'model')))
+    .limit(1)
+  return row ? { text: row.text, source: 'model' as const } : null
+}
+
+type BridgeRow = typeof bridges.$inferSelect
+
+async function toView(db: Database, userId: string, row: BridgeRow): Promise<BridgeView> {
+  const views = await toViews(db, userId, [row])
+  const view = views[0]
+  if (!view) throw new HttpError('That bridge is gone.', 404)
+  return view
+}
+
+async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise<BridgeView[]> {
+  const ids = [...new Set(rows.flatMap((row) => [row.anchorBookId, row.targetBookId]))]
+  if (ids.length === 0) return []
+  const [bookRows, shelfRows] = await Promise.all([
+    db.select({ id: books.id, title: books.title, authors: books.authors, coverUrl: books.coverUrl }).from(books).where(inArray(books.id, ids)),
+    db
+      .select({ bookId: userBooks.bookId, rating: userBooks.rating, shelf: userBooks.shelf })
+      .from(userBooks)
+      .where(and(eq(userBooks.userId, userId), inArray(userBooks.bookId, ids))),
+  ])
+  const byId = new Map(bookRows.map((book) => [book.id, book]))
+  const shelf = new Map(shelfRows.map((entry) => [entry.bookId, entry]))
+  // Lands come from the reader's current map, so renames and rebuilds show up; a book off the map gets the land
+  // it leans toward.
+  const onMap = await landsOf(db, userId, ids)
+  const toward = await nearestLandsFor(db, userId, ids.filter((id) => !onMap.has(id)))
+  const landFor = (bookId: string, _stored: string | null) => {
+    const own = onMap.get(bookId)
+    if (own) return { land: own.name, landId: own.id, toward: false }
+    const near = toward.get(bookId)
+    if (near) return { land: near.name, landId: near.id, toward: true }
+    return { land: null, landId: null, toward: false }
+  }
+  return rows.flatMap((row) => {
+    const anchor = byId.get(row.anchorBookId)
+    const target = byId.get(row.targetBookId)
+    if (!anchor || !target) return []
+    return [
+      {
+        id: row.id,
+        status: row.status as BridgeStatus,
+        axis: row.axis as TagAxis,
+        looser: row.looser,
+        explanation: row.explanation,
+        explanationSource: row.explanationSource as 'model' | 'template',
+        connections: row.phrases,
+        createdAt: row.createdAt.toISOString(),
+        anchor: {
+          bookId: anchor.id,
+          title: anchor.title,
+          authors: anchor.authors,
+          coverUrl: anchor.coverUrl,
+          ...landFor(anchor.id, row.anchorLand),
+          rating: shelf.get(anchor.id)?.rating ?? null,
+        },
+        target: {
+          bookId: target.id,
+          title: target.title,
+          authors: target.authors,
+          coverUrl: target.coverUrl,
+          ...landFor(target.id, row.targetLand),
+          rating: shelf.get(target.id)?.rating ?? null,
+          onShelf: shelf.get(target.id)?.shelf === 'to-read',
+        },
+      },
+    ]
+  })
+}
+
+async function ownBridge(db: Database, userId: string, id: string): Promise<BridgeRow> {
+  const [row] = await db
+    .select()
+    .from(bridges)
+    .where(and(eq(bridges.id, id), eq(bridges.userId, userId)))
+    .limit(1)
+  if (!row) throw new HttpError('That bridge is not on your map.', 404)
+  return row
+}
+
+async function setStatus(db: Database, row: BridgeRow, status: BridgeStatus): Promise<BridgeRow> {
+  const [updated] = await db.update(bridges).set({ status, updatedAt: new Date() }).where(eq(bridges.id, row.id)).returning()
+  return updated ?? row
+}
+
+export async function openBridge(db: Database, userId: string, id: string): Promise<BridgeView> {
+  let row = await ownBridge(db, userId, id)
+  if (row.status === 'waiting') row = await setStatus(db, row, 'viewed')
+  return toView(db, userId, row)
+}
+
+export async function waitingBridge(db: Database, userId: string): Promise<GenerateResult> {
+  const [row] = await db
+    .select()
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), eq(bridges.status, 'waiting')))
+    .orderBy(desc(bridges.createdAt))
+    .limit(1)
+  if (row) return { bridge: await toView(db, userId, row) }
+  return generateBridge(db, userId, { status: 'waiting' })
+}
+
+// Sets this bridge aside (it stays in history as viewed) and lines up a different one in its place.
+export async function nextBridge(db: Database, userId: string, id: string): Promise<GenerateResult> {
+  const row = await ownBridge(db, userId, id)
+  if (row.status === 'waiting') await setStatus(db, row, 'viewed')
+  const waiting = await db
+    .select({ targetBookId: bridges.targetBookId })
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), eq(bridges.status, 'viewed')))
+    .orderBy(desc(bridges.updatedAt))
+    .limit(20)
+  return generateBridge(db, userId, { status: 'waiting', skip: waiting.map((item) => item.targetBookId) })
+}
+
+export async function saveBridge(db: Database, userId: string, id: string): Promise<BridgeView> {
+  let row = await ownBridge(db, userId, id)
+  if (row.status === 'crossed') return toView(db, userId, row)
+  const [entry] = await db
+    .select()
+    .from(userBooks)
+    .where(and(eq(userBooks.userId, userId), eq(userBooks.bookId, row.targetBookId)))
+    .limit(1)
+  if (!entry) {
+    await db.insert(userBooks).values({
+      id: crypto.randomUUID(),
+      userId,
+      bookId: row.targetBookId,
+      shelf: 'to-read',
+      rating: null,
+      dateRead: null,
+      dateAdded: new Date().toISOString().slice(0, 10),
+      source: 'app',
+      reviewText: null,
+    })
+  }
+  row = await setStatus(db, row, 'saved')
+  return toView(db, userId, row)
+}
+
+export async function dismissBridge(db: Database, userId: string, id: string): Promise<BridgeView> {
+  const row = await ownBridge(db, userId, id)
+  if (row.status === 'crossed') throw new HttpError('You have already read this one.', 400)
+  return toView(db, userId, await setStatus(db, row, 'dismissed'))
+}
+
+export async function listBridges(db: Database, userId: string, anchorBookId?: string): Promise<BridgeView[]> {
+  const rows = await db
+    .select()
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), anchorBookId ? eq(bridges.anchorBookId, anchorBookId) : undefined))
+    .orderBy(desc(bridges.updatedAt))
+    .limit(200)
+  return toViews(db, userId, rows.filter((row) => row.status !== 'waiting'))
+}

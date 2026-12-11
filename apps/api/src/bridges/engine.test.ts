@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest'
+import {
+  checkExplanation,
+  commonnessWeight,
+  countWords,
+  rankCandidates,
+  templateExplanation,
+  type BridgeBook,
+  type BridgeTag,
+} from '@bookbound/shared'
+import { parseExplanation } from './explain'
+
+function tag(axis: string, phrase: string, confidence = 0.8): BridgeTag {
+  return { axis, phrase, confidence, evidence: `evidence for ${phrase}`, usable: true }
+}
+
+function unit(seed: number): number[] {
+  return Array.from({ length: 8 }, (_, index) => (index === seed ? 1 : 0))
+}
+
+function book(id: string, title: string, tags: BridgeTag[], options: Partial<BridgeBook> = {}): BridgeBook {
+  return {
+    id,
+    title,
+    authors: ['Author'],
+    coverUrl: null,
+    thin: false,
+    landId: null,
+    vectors: { atmosphere: unit(0), style: unit(1), idea: unit(2), combined: unit(3) },
+    tags,
+    ...options,
+  }
+}
+
+const nightCircus = book(
+  'anchor',
+  'The Night Circus',
+  [
+    tag('atmosphere', 'dreamlike enchanted wonder'),
+    tag('atmosphere', 'velvet midnight hush'),
+    tag('style', 'lush sensory description'),
+    tag('idea', 'identity and what it means to be seen'),
+    tag('idea', 'rivalry turned devotion'),
+  ],
+  { landId: 'wonder' },
+)
+
+const addie = book(
+  'addie',
+  'The Invisible Life of Addie LaRue',
+  [
+    tag('atmosphere', 'bittersweet centuries-long longing'),
+    tag('style', 'lush lyrical description'),
+    tag('idea', 'identity and being seen'),
+  ],
+  { landId: 'longing' },
+)
+
+const unrelated = book('tax', 'Tax Law Basics', [tag('atmosphere', 'brisk practical clarity'), tag('idea', 'compliance deadlines')], {
+  vectors: { atmosphere: unit(5), style: unit(6), idea: unit(7), combined: unit(4) },
+})
+
+describe('rankCandidates', () => {
+  it('picks the book that shares real tags, with typed connections', () => {
+    const [best] = rankCandidates(nightCircus, [unrelated, addie])
+    expect(best?.book.id).toBe('addie')
+    expect(best?.looser).toBe(false)
+    expect(best?.connections.length).toBeGreaterThan(0)
+    expect(best?.connections.length).toBeLessThanOrEqual(3)
+    expect(best?.connections.map((connection) => connection.axis)).toContain('idea')
+    const idea = best?.connections.find((connection) => connection.axis === 'idea')
+    expect(idea?.anchorPhrase).toBe('identity and what it means to be seen')
+    expect(idea?.targetPhrase).toBe('identity and being seen')
+  })
+
+  it('drops thin books, the anchor itself and excluded ids', () => {
+    const thin = book('thin', 'Thin Book', addie.tags, { thin: true })
+    const ranked = rankCandidates(nightCircus, [thin, nightCircus, addie], { exclude: ['addie'] })
+    expect(ranked).toEqual([])
+  })
+
+  it('marks a candidate with no shared phrase and distant vectors as a looser link', () => {
+    const [only] = rankCandidates(nightCircus, [unrelated])
+    expect(only?.looser).toBe(true)
+    expect(only?.connections).toHaveLength(1)
+  })
+
+  it('lets the surprise dial trade an all-round match in the same land for one strong axis elsewhere', () => {
+    const familiar = book(
+      'familiar',
+      'Familiar',
+      [tag('atmosphere', 'dreamlike enchanted wonder'), tag('style', 'lush sensory description'), tag('idea', 'rivalry turned devotion')],
+      { landId: 'wonder', vectors: { atmosphere: unit(0), style: unit(1), idea: unit(2), combined: unit(3) } },
+    )
+    const strange = book('strange', 'Strange', [tag('idea', 'identity and what it means to be seen', 0.95)], {
+      landId: 'dread',
+      vectors: { atmosphere: unit(5), style: unit(6), idea: unit(2), combined: unit(4) },
+    })
+    expect(rankCandidates(nightCircus, [strange, familiar], { surprise: 0 })[0]?.book.id).toBe('familiar')
+    expect(rankCandidates(nightCircus, [familiar, strange], { surprise: 1 })[0]?.book.id).toBe('strange')
+  })
+})
+
+describe('commonnessWeight', () => {
+  it('prefers a rare shared phrase over one that many books carry', () => {
+    const generic = book('generic', 'Generic Match', [tag('style', 'character driven narrative'), tag('atmosphere', 'flat grey calm')], {
+      vectors: {},
+    })
+    const specific = book('specific', 'Specific Match', [tag('idea', 'rivalry turned devotion'), tag('atmosphere', 'flat grey calm')], {
+      vectors: {},
+    })
+    const anchor = book('a', 'Anchor', [tag('style', 'character driven narrative', 0.95), tag('idea', 'rivalry turned devotion', 0.6)], {
+      vectors: {},
+    })
+    const counts = new Map([
+      ['character driven narrative', 90],
+      ['rivalry turned devotion', 2],
+    ])
+    expect(rankCandidates(anchor, [generic, specific])[0]?.book.id).toBe('generic')
+    const weighted = rankCandidates(anchor, [generic, specific], { weight: commonnessWeight(counts, 600) })
+    expect(weighted[0]?.book.id).toBe('specific')
+  })
+})
+
+describe('templateExplanation', () => {
+  it('names a shared tag and stays under 60 words', () => {
+    const [best] = rankCandidates(nightCircus, [addie])
+    const { text, cited } = templateExplanation(nightCircus, addie, best!.connections, best!.looser)
+    expect(countWords(text)).toBeLessThanOrEqual(60)
+    expect(text).toContain('The Night Circus')
+    expect(checkExplanation(text, cited, nightCircus, addie, best!.connections)).toEqual({ ok: true })
+  })
+
+  it('says when the link is looser', () => {
+    const [only] = rankCandidates(nightCircus, [unrelated])
+    const { text, cited } = templateExplanation(nightCircus, unrelated, only!.connections, true)
+    expect(text.startsWith('A looser link.')).toBe(true)
+    expect(checkExplanation(text, cited, nightCircus, unrelated, only!.connections)).toEqual({ ok: true })
+  })
+})
+
+describe('checkExplanation', () => {
+  const [best] = rankCandidates(nightCircus, [addie])
+  const connections = best!.connections
+
+  it('rejects a cited tag that neither book has', () => {
+    const result = checkExplanation('Both are about found family.', ['found family'], nightCircus, addie, connections)
+    expect(result.ok).toBe(false)
+  })
+
+  it('rejects unsupported praise', () => {
+    const text = "You'll love this: identity and being seen."
+    expect(checkExplanation(text, ['identity and being seen'], nightCircus, addie, connections).ok).toBe(false)
+  })
+
+  it('rejects explanations over 60 words', () => {
+    const text = `identity and being seen ${'word '.repeat(60)}`
+    expect(checkExplanation(text, ['identity and being seen'], nightCircus, addie, connections).ok).toBe(false)
+  })
+
+  it('rejects text that cites only a difference, not a connection', () => {
+    const text = 'One is velvet midnight hush.'
+    expect(checkExplanation(text, ['velvet midnight hush'], nightCircus, addie, connections).ok).toBe(false)
+  })
+
+  it('accepts a short explanation that cites a real connection', () => {
+    const text = 'Both turn on identity and being seen; one stays in a circus, the other crosses centuries.'
+    expect(checkExplanation(text, ['identity and being seen'], nightCircus, addie, connections)).toEqual({ ok: true })
+  })
+})
+
+describe('parseExplanation', () => {
+  it('reads fenced JSON from a model reply', () => {
+    const parsed = parseExplanation('```json\n{"explanation":"Both share spare prose.","cited":["spare prose"]}\n```')
+    expect(parsed).toEqual({ text: 'Both share spare prose.', cited: ['spare prose'] })
+  })
+})

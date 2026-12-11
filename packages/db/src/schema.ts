@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { boolean, customType, integer, jsonb, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core'
-import type { BookCandidate, ParsedBook } from '@bookbound/shared'
+import type { BookCandidate, BridgeConnection, ParsedBook } from '@bookbound/shared'
 
 const vector256 = customType<{ data: number[]; driverData: string }>({
   dataType() {
@@ -119,6 +119,55 @@ export const tagReviews = pgTable('tag_reviews', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+export const bridges = pgTable('bridges', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  anchorBookId: text('anchor_book_id').notNull(),
+  targetBookId: text('target_book_id').notNull(),
+  axis: text('axis').notNull(),
+  phrases: jsonb('phrases').$type<BridgeConnection[]>().notNull(),
+  surprise: real('surprise').notNull(),
+  looser: boolean('looser').notNull().default(false),
+  explanation: text('explanation').notNull(),
+  explanationSource: text('explanation_source').notNull(),
+  anchorLand: text('anchor_land'),
+  targetLand: text('target_land'),
+  anchorLandId: text('anchor_land_id'),
+  targetLandId: text('target_land_id'),
+  status: text('status').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const lands = pgTable('lands', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  biome: text('biome').notNull(),
+  x: real('x').notNull(),
+  y: real('y').notNull(),
+  nameOverridden: boolean('name_overridden').notNull().default(false),
+  positionOverridden: boolean('position_overridden').notNull().default(false),
+  namedBookIds: jsonb('named_book_ids').$type<string[]>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const landBooks = pgTable('land_books', {
+  userId: text('user_id').notNull(),
+  bookId: text('book_id').notNull(),
+  landId: text('land_id').notNull(),
+})
+
+export const atlases = pgTable('atlases', {
+  userId: text('user_id').primaryKey(),
+  signature: text('signature').notNull(),
+  embeddingModel: text('embedding_model').notNull(),
+  changes: jsonb('changes').$type<string[]>().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 export const schema = {
   users,
   books,
@@ -129,6 +178,10 @@ export const schema = {
   importRows,
   enrichmentJobs,
   tagReviews,
+  bridges,
+  lands,
+  landBooks,
+  atlases,
 }
 
 export const claimJobSql = sql`

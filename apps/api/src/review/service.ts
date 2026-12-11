@@ -28,8 +28,33 @@ export async function librarySummary(db: Database, userId: string) {
   return { total, ratedCount, early: ratedCount < 15 }
 }
 
-export async function listLibrary(db: Database, userId: string, offset: number, limit: number) {
-  const rows = await db.select().from(userBooks).where(eq(userBooks.userId, userId))
+export async function listLibrary(
+  db: Database,
+  userId: string,
+  offset: number,
+  limit: number,
+  filter: { shelf?: string; query?: string } = {},
+) {
+  let rows = await db.select().from(userBooks).where(eq(userBooks.userId, userId))
+  if (filter.shelf) rows = rows.filter((row) => row.shelf === filter.shelf)
+  const query = filter.query?.trim().toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`)
+  if (query) {
+    const ids = rows.map((row) => row.bookId)
+    const matches =
+      ids.length === 0
+        ? []
+        : await db
+            .select({ id: books.id })
+            .from(books)
+            .where(
+              and(
+                inArray(books.id, ids),
+                or(sql`lower(${books.title}) like ${`%${query}%`}`, sql`lower(${books.authors}::text) like ${`%${query}%`}`),
+              ),
+            )
+    const hit = new Set(matches.map((row) => row.id))
+    rows = rows.filter((row) => hit.has(row.bookId))
+  }
   const ordered = [...rows].sort((a, b) => (b.dateAdded ?? '').localeCompare(a.dateAdded ?? '') || a.createdAt.getTime() - b.createdAt.getTime())
   const page = ordered.slice(offset, offset + limit)
   const ids = page.map((row) => row.bookId)

@@ -1,6 +1,6 @@
 export { authorListed, authorsMatch, catalogTitle, cleanIsbn, normalizeAuthor, normalizeTitle, titlesMatch, tokenOverlap } from './text'
-export { buildLands, landBridges } from './map'
-export type { LandBridge, MapBookInput, MapLand, MapMember, MapTag } from './map'
+export { buildLands, isPlaceholderPhrase, landLinks, moodLandOf, placeUnread, visiblePaths } from './map'
+export type { LandLink, LinkBook, MapBookInput, MapLand, MapMember, MapTag } from './map'
 export {
   coerceCandidate,
   coerceParsedBook,
@@ -21,3 +21,53 @@ export type {
   TagPhrase,
   TagSets,
 } from './types'
+export {
+  BRIDGE_AXES,
+  BRIDGE_STATUSES,
+  bridgeDifference,
+  checkExplanation,
+  commonnessWeight,
+  cosine,
+  countWords,
+  DEFAULT_SURPRISE,
+  MAX_EXPLANATION_WORDS,
+  phraseOverlap,
+  rankCandidates,
+  scoreCandidate,
+  templateExplanation,
+  usableTags,
+} from './bridge'
+export type {
+  BridgeBook,
+  BridgeConnection,
+  BridgeEnd,
+  BridgeStatus,
+  BridgeTag,
+  BridgeVectors,
+  BridgeView,
+  ExplanationCheck,
+  PhraseWeight,
+  RankedCandidate,
+} from './bridge'
+export {
+  BIOMES,
+  borderLinks,
+  nearestLand,
+  buildAtlas,
+  centroidOf,
+  clusterBooks,
+  distinctiveWords,
+  landByWords,
+  landWordProfiles,
+  joinThreshold,
+  LAND_SLOTS,
+  layoutGroups,
+  MAX_LANDS,
+  MIN_LAND_BOOKS,
+  moodVector,
+  nameGroups,
+  RENAME_DRIFT,
+  UNKNOWN_SLOTS,
+  updateAtlas,
+} from './lands'
+export type { AtlasPlan, Biome, Border, Cluster, LandBook, LandTag, PlannedLand, Slot, StoredLand } from './lands'
