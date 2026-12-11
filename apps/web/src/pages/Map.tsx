@@ -241,6 +241,10 @@ export function MapPage() {
             onClose={clear}
             onKeep={keep}
             onReplaced={replaceNext}
+            onRemoved={(id) => {
+              setKept((current) => current.filter((item) => item.id !== id))
+              setSelectedRouteId(null)
+            }}
           />
         ) : (
           <SelectionPanel selected={selected} pair={pair} link={selectedLink} onClose={clear} />
@@ -463,6 +467,7 @@ function BridgePanel({
   onClose,
   onKeep,
   onReplaced,
+  onRemoved,
 }: {
   bridge: BridgeView
   side: 'left' | 'right'
@@ -470,17 +475,25 @@ function BridgePanel({
   onClose: () => void
   onKeep: (bridge: BridgeView) => void
   onReplaced: (result: Waiting) => void
+  onRemoved: (id: string) => void
 }) {
-  const [busy, setBusy] = useState<null | 'keep' | 'next' | 'dismiss'>(null)
+  const [busy, setBusy] = useState<null | 'keep' | 'next' | 'dismiss' | 'remove'>(null)
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => setError(null), [bridge.id])
+  const [confirming, setConfirming] = useState(false)
+  useEffect(() => {
+    setError(null)
+    setConfirming(false)
+  }, [bridge.id])
   const kept = bridge.status === 'saved' || bridge.status === 'crossed'
 
-  async function run(action: 'keep' | 'next' | 'dismiss') {
+  async function run(action: 'keep' | 'next' | 'dismiss' | 'remove') {
     setBusy(action)
     setError(null)
     try {
-      if (action === 'keep') {
+      if (action === 'remove') {
+        await api(`/api/bridges/${bridge.id}`, { method: 'DELETE' })
+        onRemoved(bridge.id)
+      } else if (action === 'keep') {
         const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/save`, { method: 'POST' })
         onKeep(body.bridge)
       } else {
@@ -564,10 +577,39 @@ function BridgePanel({
             Not for me
           </button>
         </div>
+      ) : confirming ? (
+        <div className="mt-5 rounded-xl border border-[#c9d2dc]/20 p-3">
+          <p className="text-sm text-[#dfe6ee]">
+            Remove this bridge from your map? {bridge.target.title} stays on your to-read shelf.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => void run('remove')}
+              disabled={busy !== null}
+              className="min-h-10 rounded-full bg-amber px-4 text-sm font-medium text-ink hover:bg-amber-deep disabled:opacity-70"
+            >
+              {busy === 'remove' ? 'Removing…' : 'Remove bridge'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              disabled={busy !== null}
+              className="min-h-10 rounded-full px-3 text-sm text-[#c9d2dc] hover:text-white disabled:opacity-70"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       ) : (
-        <Link to={`/bridge/${bridge.id}`} className="mt-4 inline-block text-sm text-amber">
-          Open in Bridges
-        </Link>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <Link to={`/bridge/${bridge.id}`} className="text-sm text-amber">
+            Open in Bridges
+          </Link>
+          <button type="button" onClick={() => setConfirming(true)} className="min-h-9 rounded-full px-2 text-sm text-[#c9d2dc] hover:text-white">
+            Remove
+          </button>
+        </div>
       )}
     </div>
   )

@@ -371,6 +371,14 @@ export async function dismissBridge(db: Database, userId: string, id: string): P
   return toView(db, userId, await setStatus(db, row, 'dismissed'))
 }
 
+// Removes a bridge from the reader's map and history. The book itself stays on their shelf; only the
+// waiting bridge can't be removed this way (picking a new one replaces it).
+export async function removeBridge(db: Database, userId: string, id: string): Promise<void> {
+  const row = await ownBridge(db, userId, id)
+  if (row.status === 'waiting') throw new HttpError('Pick a new bridge to replace this one instead.', 400)
+  await db.delete(bridges).where(and(eq(bridges.id, row.id), eq(bridges.userId, userId)))
+}
+
 export async function listBridges(db: Database, userId: string, anchorBookId?: string): Promise<BridgeView[]> {
   const rows = await db
     .select()

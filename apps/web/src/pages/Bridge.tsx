@@ -271,6 +271,23 @@ function End({ label, end }: { label: string; end: BridgeView['anchor'] }) {
 function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string | null }) {
   const [filter, setFilter] = useState('')
   const [rows, setRows] = useState<BridgeView[] | null>(null)
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+  const [removingId, setRemovingId] = useState<string | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+
+  async function remove(id: string) {
+    setRemovingId(id)
+    setRemoveError(null)
+    try {
+      await api(`/api/bridges/${id}`, { method: 'DELETE' })
+      setRows((current) => current?.filter((row) => row.id !== id) ?? null)
+      setConfirmId(null)
+    } catch (caught) {
+      setRemoveError(message(caught, 'That bridge was not removed. Try again.'))
+    } finally {
+      setRemovingId(null)
+    }
+  }
 
   useEffect(() => {
     void api<{ bridges: BridgeView[] }>(`/api/bridges${filter ? `?anchor=${encodeURIComponent(filter)}` : ''}`)
@@ -296,12 +313,13 @@ function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string 
         </label>
       </div>
       {rows.length === 0 ? <p className="mt-4 text-sm text-muted">No bridges from that book yet.</p> : null}
+      {removeError ? <p className="mt-3 text-sm text-amber">{removeError}</p> : null}
       <ul className="mt-4 divide-y divide-white/5">
         {rows.map((row) => (
-          <li key={row.id}>
+          <li key={row.id} className="flex flex-wrap items-center gap-x-3">
             <Link
               to={`/bridge/${row.id}`}
-              className={`flex flex-wrap items-baseline justify-between gap-2 py-3 no-underline ${row.id === currentId ? 'text-amber' : 'text-cream hover:text-amber'}`}
+              className={`flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-2 py-3 no-underline ${row.id === currentId ? 'text-amber' : 'text-cream hover:text-amber'}`}
             >
               <span>
                 <span className="font-serif text-lg">{row.anchor.title}</span>
@@ -310,6 +328,33 @@ function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string 
               </span>
               <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{STATUS_LABEL[row.status]}</span>
             </Link>
+            {confirmId === row.id ? (
+              <span className="flex items-center gap-1 py-2">
+                <button
+                  type="button"
+                  onClick={() => void remove(row.id)}
+                  disabled={removingId !== null}
+                  className="min-h-9 rounded-full bg-amber px-3 text-sm font-medium text-ink hover:bg-amber-deep disabled:opacity-70"
+                >
+                  {removingId === row.id ? 'Removing…' : 'Remove'}
+                </button>
+                <button type="button" onClick={() => setConfirmId(null)} disabled={removingId !== null} className="min-h-9 rounded-full px-2 text-sm text-muted hover:text-cream">
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmId(row.id)
+                  setRemoveError(null)
+                }}
+                aria-label={`Remove the bridge from ${row.anchor.title} to ${row.target.title}`}
+                className="min-h-9 rounded-full px-2 text-sm text-muted hover:text-cream"
+              >
+                Remove
+              </button>
+            )}
           </li>
         ))}
       </ul>
