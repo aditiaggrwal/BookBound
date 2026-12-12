@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { BridgeView } from '@bookbound/shared'
+import type { BookDetail, BridgeView } from '@bookbound/shared'
 import { Atlas } from '../components/Atlas'
 import { Cover, Notice, OpenBookIcon } from '../components/ui'
 import { api, ApiError } from '../lib/api'
@@ -68,6 +68,7 @@ export function MapPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null)
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null)
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(null)
   const [waiting, setWaiting] = useState<Waiting | null>(null)
   const [kept, setKept] = useState<BridgeView[]>([])
 
@@ -89,6 +90,7 @@ export function MapPage() {
       setSelectedIds([])
       setSelectedLinkId(null)
       setSelectedRouteId(null)
+      setSelectedBookId(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -98,6 +100,7 @@ export function MapPage() {
     setSelectedIds([])
     setSelectedLinkId(null)
     setSelectedRouteId(null)
+    setSelectedBookId(null)
   }
 
   const lands = payload?.lands ?? []
@@ -124,7 +127,15 @@ export function MapPage() {
   const showBridge = (id: string) => {
     setSelectedIds([])
     setSelectedLinkId(null)
+    setSelectedBookId(null)
     setSelectedRouteId(id)
+  }
+  // A cover pin opens the book, and its route stays lit so it's clear which bridge the book belongs to.
+  const showBook = (bookId: string, routeId: string) => {
+    setSelectedIds([])
+    setSelectedLinkId(null)
+    setSelectedRouteId(routeId)
+    setSelectedBookId(bookId)
   }
   const replaceNext = (result: Waiting) => {
     setWaiting(result)
@@ -161,6 +172,7 @@ export function MapPage() {
             onSelect={(id) => {
               setSelectedLinkId(null)
               setSelectedRouteId(null)
+              setSelectedBookId(null)
               setSelectedIds((current) => {
                 if (current.includes(id)) return current.filter((item) => item !== id)
                 if (current.length >= 2) return [id]
@@ -183,6 +195,7 @@ export function MapPage() {
               if (!link) return
               setSelectedIds([])
               setSelectedRouteId(null)
+              setSelectedBookId(null)
               setSelectedLinkId(link.id)
             }}
             routes={bridges.map((bridge) => ({
@@ -190,11 +203,12 @@ export function MapPage() {
               kind: bridge.id === next?.id ? 'next' : 'kept',
               fromId: bridge.anchor.landId,
               toId: bridge.target.landId,
-              from: { title: bridge.anchor.title, coverUrl: bridge.anchor.coverUrl },
-              to: { title: bridge.target.title, coverUrl: bridge.target.coverUrl },
+              from: { id: bridge.anchor.bookId, title: bridge.anchor.title, coverUrl: bridge.anchor.coverUrl },
+              to: { id: bridge.target.bookId, title: bridge.target.title, coverUrl: bridge.target.coverUrl },
             }))}
             selectedRouteId={selectedBridge?.id ?? null}
             onSelectRoute={showBridge}
+            onSelectBook={showBook}
           />
         ) : (
           <div className="absolute inset-0 bg-[#0c1424]">
@@ -233,7 +247,16 @@ export function MapPage() {
             </div>
           </div>
         ) : null}
-        {selectedBridge ? (
+        {selectedBridge && selectedBookId ? (
+          <BookPanel
+            key={selectedBookId}
+            bookId={selectedBookId}
+            side={routeSide(selectedBridge, lands)}
+            bridgeTitle={`${selectedBridge.anchor.title} → ${selectedBridge.target.title}`}
+            onShowBridge={() => showBridge(selectedBridge.id)}
+            onClose={clear}
+          />
+        ) : selectedBridge ? (
           <BridgePanel
             bridge={selectedBridge}
             side={routeSide(selectedBridge, lands)}
@@ -611,6 +634,129 @@ function BridgePanel({
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+const SHELF_LABEL: Record<string, string> = { read: 'You read this', reading: 'Reading now', 'to-read': 'On your to-read shelf' }
+const MOOD_AXES = [
+  { key: 'atmosphere', label: 'Feels' },
+  { key: 'style', label: 'Reads' },
+  { key: 'idea', label: 'About' },
+] as const
+
+function BookPanel({
+  bookId,
+  side,
+  bridgeTitle,
+  onShowBridge,
+  onClose,
+}: {
+  bookId: string
+  side: 'left' | 'right'
+  bridgeTitle: string
+  onShowBridge: () => void
+  onClose: () => void
+}) {
+  const [book, setBook] = useState<BookDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    let live = true
+    api<{ book: BookDetail }>(`/api/books/${bookId}`)
+      .then((body) => live && setBook(body.book))
+      .catch((caught) => live && setError(caught instanceof ApiError ? caught.message : 'This book could not be loaded.'))
+    return () => {
+      live = false
+    }
+  }, [bookId])
+
+  const status = book
+    ? [book.shelf ? SHELF_LABEL[book.shelf] ?? null : 'Not in your library yet', book.rating ? `${'★'.repeat(Math.round(book.rating))}` : null].filter(Boolean).join(' · ')
+    : ''
+  const long = (book?.description?.length ?? 0) > 320
+  return (
+    <div
+      className={`absolute inset-x-3 bottom-3 z-40 max-h-[78%] overflow-auto rounded-2xl border border-[#ffd79a]/30 bg-[#0e1726]/95 p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md sm:w-[25rem] ${
+        side === 'right' ? 'sm:left-auto sm:right-4' : 'sm:left-4 sm:right-auto'
+      }`}
+    >
+      <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-[#c9d2dc] hover:bg-white/10">
+        ×
+      </button>
+      {error ? <p className="pr-8 text-sm text-amber">{error}</p> : null}
+      {!book && !error ? (
+        <div className="flex gap-4" aria-busy="true">
+          <span className="skeleton h-24 w-16 shrink-0 rounded-[4px] bg-white/10" />
+          <span className="flex-1 space-y-2 pt-1">
+            <span className="skeleton block h-5 w-3/4 rounded bg-white/10" />
+            <span className="skeleton block h-4 w-1/2 rounded bg-white/10" />
+          </span>
+          <span className="sr-only">Loading the book</span>
+        </div>
+      ) : null}
+      {book ? (
+        <>
+          <div className="flex gap-4 pr-6">
+            <span className="shrink-0 [&>*]:!h-24 [&>*]:!w-16">
+              <Cover url={book.coverUrl} title={book.title} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#e2b06a]">{status}</p>
+              <h2 className="mt-1 font-serif text-[1.3rem] leading-tight text-white">{book.title}</h2>
+              <p className="mt-0.5 text-sm text-[#c9d2dc]">
+                {book.authors.join(', ')}
+                {book.year ? ` · ${book.year}` : ''}
+              </p>
+              {book.land ? (
+                <p className="mt-1.5 text-sm text-[#93a3b5]">
+                  {book.land.toward ? 'Leans toward ' : 'On '}
+                  <span className="text-[#dfe6ee]">{book.land.name}</span>
+                </p>
+              ) : null}
+            </div>
+          </div>
+          {MOOD_AXES.some((axis) => book.moods[axis.key].length > 0) ? (
+            <dl className="mt-4 space-y-2">
+              {MOOD_AXES.filter((axis) => book.moods[axis.key].length > 0).map((axis) => (
+                <div key={axis.key} className="flex gap-3">
+                  <dt className="w-12 shrink-0 pt-1 text-[10px] font-medium uppercase tracking-[0.14em] text-[#93a3b5]">{axis.label}</dt>
+                  <dd className="flex flex-wrap gap-1.5">
+                    {book.moods[axis.key].map((phrase) => (
+                      <span key={phrase} className="rounded-full border border-[#c9d2dc]/25 px-2.5 py-0.5 text-xs text-[#dfe6ee]">
+                        {phrase}
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {book.description ? (
+            <div className="mt-4">
+              <p className={`whitespace-pre-line text-[0.92rem] leading-relaxed text-[#c9d2dc] ${long && !more ? 'line-clamp-5' : ''}`}>{book.description}</p>
+              {long ? (
+                <button type="button" onClick={() => setMore((value) => !value)} className="mt-1 min-h-8 text-sm text-amber">
+                  {more ? 'Show less' : 'Read more'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      <button
+        type="button"
+        onClick={onShowBridge}
+        className="mt-4 flex min-h-10 w-full items-center justify-between gap-3 rounded-xl border border-[#ffd79a]/25 px-3 text-left text-sm text-[#dfe6ee] hover:border-amber"
+      >
+        <span className="min-w-0 truncate">
+          <span className="text-[#93a3b5]">Bridge · </span>
+          {bridgeTitle}
+        </span>
+        <span aria-hidden="true" className="text-amber">
+          →
+        </span>
+      </button>
     </div>
   )
 }

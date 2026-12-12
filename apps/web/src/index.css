@@ -244,14 +244,27 @@ select {
     stroke-dashoffset: -2.7;
   }
 }
+/* Tailwind positions the pin with the translate property; hover only scales it, from its foot, so it never moves. */
 .route-pin {
-  transition: transform 160ms ease, opacity 160ms ease;
+  transform-origin: 50% 100%;
+  transition: scale 160ms ease, opacity 160ms ease;
 }
-.route-pin:hover {
-  transform: translate(-50%, -100%) scale(1.08);
+/* The route's wide invisible hit line: no box outline on click; keyboard focus glows along the route instead. */
+.route-hit:focus {
+  outline: none;
+}
+.route-hit:focus-visible {
+  stroke: rgb(255 215 154 / 0.3);
+}
+.route-pin:hover,
+.route-pin:focus-visible {
+  scale: 1.06;
 }
 @media (prefers-reduced-motion: reduce) {
   .route-flow {
     animation: none;
+  }
+  .route-pin {
+    transition: none;
   }
 }
