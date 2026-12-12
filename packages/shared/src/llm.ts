@@ -120,16 +120,27 @@ function normalize(vector: number[]): number[] {
   return vector.map((value) => value / norm)
 }
 
+// How a failed model request should be handled: wait out a per-minute rate limit, retry a hung or dropped
+// request or a server error, or give up (a daily quota only resets at midnight Pacific).
+export function retryKind(error: unknown): 'rate-limit' | 'transient' | null {
+  if (!(error instanceof Error)) return null
+  const status = Number(/returned (\d{3})\b/.exec(error.message)?.[1] ?? 0)
+  if (status === 429) return /PerDay/i.test(error.message) ? null : 'rate-limit'
+  if ([500, 502, 503, 504].includes(status)) return 'transient'
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'transient'
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|socket hang up/i.test(error.message)) return 'transient'
+  return null
+}
+
 async function withRetry<T>(run: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await run()
     } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      const limited = / 429 /.test(message)
-      if (attempt >= 6 || !(limited || / (500|503) /.test(message))) throw error
+      const kind = retryKind(error)
+      if (attempt >= 6 || !kind) throw error
       // Rate limits are per minute, so wait long enough for the window to roll over.
-      const wait = limited ? Math.min(65_000, 15_000 * (attempt + 1)) : 2_000 * 2 ** attempt
+      const wait = kind === 'rate-limit' ? Math.min(65_000, 15_000 * (attempt + 1)) : 2_000 * 2 ** attempt
       await new Promise((resolve) => setTimeout(resolve, wait))
     }
   }
