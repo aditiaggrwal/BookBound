@@ -10,6 +10,7 @@
     "test": "node scripts/run.mjs test",
     "typecheck": "node scripts/run.mjs typecheck",
     "db:migrate": "node scripts/migrate.mjs",
-    "db:reembed": "pnpm --filter @bookbound/worker reembed"
+    "db:reembed": "pnpm --filter @bookbound/worker reembed",
+    "prepare": "git config core.hooksPath .githooks || true"
   }
 }

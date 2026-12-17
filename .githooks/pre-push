@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs typecheck and tests before every push. Skip once with: git push --no-verify
+set -e
+echo "pre-push: running typecheck and tests (skip with --no-verify)"
+pnpm typecheck
+pnpm test
