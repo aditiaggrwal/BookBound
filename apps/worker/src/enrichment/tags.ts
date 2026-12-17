@@ -89,11 +89,28 @@ export function foldText(value: string): string {
     .trim()
 }
 
+// Evidence counts as cited when it is in the source. A quote the model shortened with an ellipsis counts
+// when every piece between the ellipses is in the source, in that order.
+function isCited(evidence: string, haystack: string): boolean {
+  const pieces = foldText(evidence)
+    .split(/\s*(?:\.\s*\.\s*\.|…)\s*/)
+    .map((piece) => piece.trim())
+    .filter(Boolean)
+  if (pieces.length === 0) return false
+  let from = 0
+  for (const piece of pieces) {
+    const at = haystack.indexOf(piece, from)
+    if (at === -1) return false
+    from = at + piece.length
+  }
+  return true
+}
+
 export function citeTags(sets: TagSets, source: { description: string; subjects: string[] }): TagSets {
   const haystack = foldText(`${source.description}\n${source.subjects.join('\n')}`)
   const cited = {} as TagSets
   for (const axis of AXES) {
-    cited[axis] = sets[axis].filter((phrase) => haystack.includes(foldText(phrase.evidence)))
+    cited[axis] = sets[axis].filter((phrase) => isCited(phrase.evidence, haystack))
     if (cited[axis].length < 3 || cited[axis].length > 6) {
       const missing = sets[axis]
         .filter((phrase) => !cited[axis].includes(phrase))
