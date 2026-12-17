@@ -87,24 +87,6 @@ select {
   animation-direction: reverse;
 }
 
-.island-mist {
-  position: absolute;
-  inset: 18% -10% -4%;
-  background:
-    radial-gradient(ellipse 34% 30% at 18% 70%, rgba(214, 222, 234, 0.9), transparent 70%),
-    radial-gradient(ellipse 36% 32% at 82% 62%, rgba(204, 214, 228, 0.85), transparent 72%),
-    radial-gradient(ellipse 58% 26% at 50% 88%, rgba(190, 200, 216, 0.85), transparent 70%),
-    radial-gradient(ellipse 40% 34% at 50% 52%, rgba(206, 214, 228, 0.45), transparent 70%);
-  filter: blur(9px);
-  pointer-events: none;
-  transition: opacity 600ms ease;
-  animation: mist-drift 23s ease-in-out infinite alternate;
-}
-
-.island-mist-thin {
-  opacity: 0.18 !important;
-}
-
 .unknown-cloud {
   position: absolute;
   inset: 10% -14% 0;
@@ -204,7 +186,6 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .lantern-flame,
   .lantern-glow,
-  .island-mist,
   .unknown-cloud,
   .skeleton,
   .island-lights,
