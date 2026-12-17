@@ -1,18 +1,16 @@
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { bookTags, books, enrichmentJobs, enqueueEnrichment, tagReviews, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import type { TagAxis } from '@bookbound/shared'
 import { HttpError } from '../http'
 import { upsertBook } from '../import/service'
+import seedFile from '../../../../data/review-isbns.json' with { type: 'json' }
 
 export type SeedBook = { isbn13: string; title: string; author: string }
 
+// Imported rather than read from disk, so the hosted bundle carries it.
 export function readSeed(): SeedBook[] {
-  const path = fileURLToPath(new URL('../../../../data/review-isbns.json', import.meta.url))
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as SeedBook[]
-  return parsed
+  return seedFile as SeedBook[]
 }
 
 export async function librarySummary(db: Database, userId: string) {
@@ -115,10 +113,10 @@ export async function retryTagging(db: Database, userId: string, bookId: string)
     .where(and(eq(userBooks.userId, userId), eq(userBooks.bookId, bookId)))
     .limit(1)
   if (!owned[0]) throw new HttpError('That book is not in your library.', 404)
-  await db
-    .update(enrichmentJobs)
-    .set({ status: 'failed', finishedAt: new Date(), error: 'Superseded by a retry.' })
-    .where(and(eq(enrichmentJobs.bookId, bookId), inArray(enrichmentJobs.status, ['pending', 'running', 'failed', 'done'])))
+  // Tags are shared by every reader of a book and cost a model call, so only a book whose tagging failed can be retried.
+  const jobs = await db.select({ status: enrichmentJobs.status }).from(enrichmentJobs).where(eq(enrichmentJobs.bookId, bookId))
+  if (jobs.some((job) => job.status === 'pending' || job.status === 'running')) return
+  if (jobs.some((job) => job.status === 'done')) throw new HttpError('That book is already tagged.', 400)
   await enqueueEnrichment(db, bookId)
 }
 

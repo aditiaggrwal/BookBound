@@ -1,4 +1,6 @@
-export { createDb } from './client'
-export type { Database } from './client'
+export { createDb, usesPooler } from './client'
+export type { CreateDbOptions, Database, SqlClient } from './client'
+export { applyMigrations, migrationFiles } from './migrations'
+export type { MigrationFile } from './migrations'
 export { enqueueEnrichment } from './queue'
 export * from './schema'

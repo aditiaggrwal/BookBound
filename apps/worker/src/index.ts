@@ -1,9 +1,8 @@
 import { sql } from 'drizzle-orm'
-import { createDb, enrichmentJobs } from '@bookbound/db'
-import { eq } from 'drizzle-orm'
+import { createDb } from '@bookbound/db'
 import { loadEnv } from '@bookbound/shared/env'
-import { enrichBook } from './enrichment/enrich'
 import { embeddingMode, resolveMode } from '@bookbound/shared/llm'
+import { pauseAfterBook, runNextJob, sleep } from './jobs'
 
 loadEnv(import.meta.url)
 
@@ -25,58 +24,26 @@ const connection = await waitForDb()
 let limitStreak = 0
 
 while (!stopped) {
-  const claimed = await connection.client<{ id: string; book_id: string; attempts: number }[]>`
-    UPDATE enrichment_jobs
-    SET status = 'running', started_at = now(), attempts = attempts + 1
-    WHERE id = (
-      SELECT id FROM enrichment_jobs
-      WHERE status = 'pending'
-      ORDER BY created_at
-      FOR UPDATE SKIP LOCKED
-      LIMIT 1
-    )
-    RETURNING id, book_id, attempts
-  `
-  const job = claimed[0]
-  if (!job) {
+  const outcome = await runNextJob(connection.db)
+  if (outcome.kind === 'idle') {
     await sleep(1500)
     continue
   }
-  try {
-    await enrichBook(connection.db, job.book_id)
-    await connection.db
-      .update(enrichmentJobs)
-      .set({ status: 'done', finishedAt: new Date(), error: null })
-      .where(eq(enrichmentJobs.id, job.id))
-    console.log(`Tagged book ${job.book_id}`)
-    limitStreak = 0
-    if (resolveMode() === 'gemini') await sleep(2000)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Tagging failed.'
-    const limited = message.includes('returned 429')
-    if (limited) {
-      limitStreak += 1
-      await connection.db
-        .update(enrichmentJobs)
-        .set({ status: 'pending', attempts: 0, error: message, finishedAt: null })
-        .where(eq(enrichmentJobs.id, job.id))
-      const pause = Math.min(limitStreak, 15) * 60_000
-      console.error(`Gemini rate limit reached. Pausing ${Math.round(pause / 1000)}s before the next book.`)
-      await sleep(pause)
-      continue
-    }
-    limitStreak = 0
-    const retry = job.attempts < 3
-    await connection.db
-      .update(enrichmentJobs)
-      .set({
-        status: retry ? 'pending' : 'failed',
-        error: message,
-        finishedAt: retry ? null : new Date(),
-      })
-      .where(eq(enrichmentJobs.id, job.id))
-    console.error(`Tagging ${job.book_id} failed: ${message}`)
-    await sleep(retry ? 2000 : 500)
+  if (outcome.kind === 'rate-limited') {
+    limitStreak += 1
+    const pause = Math.min(limitStreak, 15) * 60_000
+    console.error(`Gemini rate limit reached. Pausing ${Math.round(pause / 1000)}s before the next book.`)
+    await sleep(pause)
+    continue
+  }
+  limitStreak = 0
+  if (outcome.kind === 'done') {
+    console.log(`Tagged book ${outcome.bookId}`)
+    const pause = pauseAfterBook()
+    if (pause > 0) await sleep(pause)
+  } else {
+    console.error(`Tagging ${outcome.bookId} failed: ${outcome.message}`)
+    await sleep(outcome.retry ? 2000 : 500)
   }
 }
 
@@ -97,8 +64,4 @@ async function waitForDb() {
       await sleep(2000)
     }
   }
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
