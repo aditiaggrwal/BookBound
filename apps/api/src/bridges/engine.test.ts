@@ -3,6 +3,7 @@ import {
   checkExplanation,
   commonnessWeight,
   countWords,
+  pickBridge,
   rankCandidates,
   templateExplanation,
   type BridgeBook,
@@ -98,6 +99,30 @@ describe('rankCandidates', () => {
     })
     expect(rankCandidates(nightCircus, [strange, familiar], { surprise: 0 })[0]?.book.id).toBe('familiar')
     expect(rankCandidates(nightCircus, [familiar, strange], { surprise: 1 })[0]?.book.id).toBe('strange')
+  })
+})
+
+describe('pickBridge', () => {
+  const home = book('home', 'Home Match', nightCircus.tags, { landId: 'wonder' })
+  const away = book('away', 'Away Match', [tag('idea', 'identity and what it means to be seen')], {
+    landId: 'dread',
+    vectors: { atmosphere: unit(5), style: unit(6), idea: unit(2), combined: unit(4) },
+  })
+
+  it('leads to another land when a solid match there exists, even if a closer one is at home', () => {
+    const ranked = rankCandidates(nightCircus, [home, away])
+    expect(ranked[0]?.book.id).toBe('home')
+    expect(pickBridge(nightCircus, ranked)?.book.id).toBe('away')
+  })
+
+  it('stays home when everything elsewhere is only a loose link', () => {
+    const ranked = rankCandidates(nightCircus, [home, { ...unrelated, landId: 'dread' }])
+    expect(pickBridge(nightCircus, ranked)?.book.id).toBe('home')
+  })
+
+  it('stays home when the dial asks for the familiar', () => {
+    const ranked = rankCandidates(nightCircus, [home, away], { surprise: 0 })
+    expect(pickBridge(nightCircus, ranked, 0)?.book.id).toBe('home')
   })
 })
 

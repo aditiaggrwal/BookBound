@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { BookDetail, BridgeView } from '@bookbound/shared'
 import { Atlas } from '../components/Atlas'
@@ -150,6 +150,59 @@ export function MapPage() {
     setSelectedRouteId(bridge.id)
   }
 
+  const selectPair = (a: string, b: string) => {
+    setSelectedLinkId(null)
+    setSelectedRouteId(null)
+    setSelectedBookId(null)
+    setSelectedIds([a, b])
+  }
+  const selectLand = (id: string) => {
+    setSelectedLinkId(null)
+    setSelectedRouteId(null)
+    setSelectedBookId(null)
+    setSelectedIds([id])
+  }
+
+  // Whatever the reader opened on the map is shown in the side column, so the map itself is never covered.
+  let detail: ReactNode = null
+  if (selectedBridge && selectedBookId) {
+    detail = (
+      <BookPanel
+        key={selectedBookId}
+        bookId={selectedBookId}
+        bridgeTitle={`${selectedBridge.anchor.title} → ${selectedBridge.target.title}`}
+        onShowBridge={() => showBridge(selectedBridge.id)}
+      />
+    )
+  } else if (selectedBridge) {
+    detail = (
+      <BridgePanel
+        bridge={selectedBridge}
+        isNext={selectedBridge.id === next?.id}
+        onKeep={keep}
+        onReplaced={replaceNext}
+        onRemoved={(id) => {
+          setKept((current) => current.filter((item) => item.id !== id))
+          setSelectedRouteId(null)
+        }}
+      />
+    )
+  } else if (selected.length > 0 || selectedLink) {
+    detail = <SelectionPanel selected={selected} pair={pair} link={selectedLink} links={links} onSelectLand={selectLand} onSelectPair={selectPair} />
+  }
+
+  const asideRef = useRef<HTMLElement>(null)
+  const hasDetail = detail !== null
+  useEffect(() => {
+    // Below the wide layout the side column sits under the map: bring a newly opened detail into view.
+    const aside = asideRef.current
+    if (!aside) return
+    // Each newly opened detail starts at its top.
+    aside.scrollTop = 0
+    if (!hasDetail || window.matchMedia('(min-width: 1280px)').matches) return
+    aside.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [hasDetail, selectedIds.join('|'), selectedLinkId, selectedRouteId, selectedBookId])
+
   return (
     <div className="flex h-full flex-col gap-3 overflow-auto px-3 pb-3 sm:px-4 xl:flex-row xl:overflow-hidden">
       <section
@@ -174,9 +227,9 @@ export function MapPage() {
               setSelectedRouteId(null)
               setSelectedBookId(null)
               setSelectedIds((current) => {
-                if (current.includes(id)) return current.filter((item) => item !== id)
-                if (current.length >= 2) return [id]
-                return [...current, id]
+                // A click opens one land; comparing two goes through the land's "Shares books with" list.
+                if (current.length === 1 && current[0] === id) return []
+                return [id]
               })
             }}
             onClear={clear}
@@ -230,7 +283,7 @@ export function MapPage() {
             </Notice>
           </div>
         ) : null}
-        {payload && lands.length > 0 && changes.items.length > 0 && !selectedBridge ? (
+        {payload && lands.length > 0 && changes.items.length > 0 && !hasDetail ? (
           <div className="absolute left-4 top-4 z-40 max-w-sm rounded-2xl border border-[#c9d2dc]/30 bg-[#0e1726]/90 px-4 py-3 text-sm text-[#dfe6ee] backdrop-blur-md">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -247,54 +300,36 @@ export function MapPage() {
             </div>
           </div>
         ) : null}
-        {selectedBridge && selectedBookId ? (
-          <BookPanel
-            key={selectedBookId}
-            bookId={selectedBookId}
-            side={routeSide(selectedBridge, lands)}
-            bridgeTitle={`${selectedBridge.anchor.title} → ${selectedBridge.target.title}`}
-            onShowBridge={() => showBridge(selectedBridge.id)}
-            onClose={clear}
-          />
-        ) : selectedBridge ? (
-          <BridgePanel
-            bridge={selectedBridge}
-            side={routeSide(selectedBridge, lands)}
-            isNext={selectedBridge.id === next?.id}
-            onClose={clear}
-            onKeep={keep}
-            onReplaced={replaceNext}
-            onRemoved={(id) => {
-              setKept((current) => current.filter((item) => item.id !== id))
-              setSelectedRouteId(null)
-            }}
-          />
-        ) : (
-          <SelectionPanel selected={selected} pair={pair} link={selectedLink} onClose={clear} />
-        )}
+        {payload && lands.length > 0 && payload.charting > 0 && changes.items.length === 0 ? (
+          <p className="pointer-events-none absolute left-3 top-3 z-40 flex items-center gap-2 rounded-full border border-[#c9d2dc]/25 bg-[#0e1726]/85 px-3 py-1.5 text-xs text-[#c9d2dc] backdrop-blur-md">
+            <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#e2b06a] motion-reduce:animate-none" />
+            Still charting {payload.charting} {payload.charting === 1 ? 'book' : 'books'}. Lands fill in as they are tagged.
+          </p>
+        ) : null}
       </section>
 
-      <aside aria-label="Your next steps" className="grid shrink-0 items-start gap-3 md:grid-cols-2 xl:flex xl:w-[23.5rem] xl:flex-col xl:overflow-auto">
-        <NextBridgeCard
-          waiting={waiting}
-          keptCount={kept.length}
-          selected={selectedBridge?.id === next?.id && next !== null}
-          onShow={showBridge}
-          onPicked={(result) => {
-            setWaiting(result)
-            // If the old bridge was open over the map, the new one takes its place there.
-            setSelectedRouteId((current) => (current !== null && current === next?.id ? result.bridge?.id ?? null : current))
-          }}
-        />
-        <MistCard
-          lands={lands}
-          unreadCount={payload?.unreadCount ?? 0}
-          onOpen={(id) => {
-            setSelectedLinkId(null)
-            setSelectedRouteId(null)
-            setSelectedIds([id])
-          }}
-        />
+      <aside
+        ref={asideRef}
+        aria-label={hasDetail ? 'Details' : 'Your next steps'}
+        className="grid shrink-0 scroll-mt-3 items-start gap-3 md:grid-cols-2 xl:flex xl:w-[23.5rem] xl:flex-col xl:items-stretch xl:overflow-auto"
+      >
+        {hasDetail ? (
+          <SideCard className="md:col-span-2">
+            <button
+              type="button"
+              onClick={clear}
+              className="-ml-2 -mt-2 mb-2 flex min-h-9 items-center gap-1.5 rounded-full px-2 text-sm text-[#c9d2dc] hover:bg-white/5 hover:text-white"
+            >
+              <span aria-hidden="true">←</span> Back to overview
+            </button>
+            {detail}
+          </SideCard>
+        ) : (
+          <>
+            <NextBridgeCard waiting={waiting} keptCount={kept.length} onShow={showBridge} onPicked={setWaiting} />
+            <MistCard lands={lands} unreadCount={payload?.unreadCount ?? 0} onOpen={selectLand} />
+          </>
+        )}
       </aside>
     </div>
   )
@@ -324,7 +359,7 @@ function useNewChanges(changes: string[]) {
 }
 
 function SideCard({ children, className = '' }: { children?: ReactNode; className?: string }) {
-  return <section className={`rounded-2xl border border-[#c9d2dc]/20 bg-[#0e1726]/90 p-5 ${className}`}>{children}</section>
+  return <section className={`min-w-0 rounded-2xl border border-[#c9d2dc]/20 bg-[#0e1726]/90 p-5 ${className}`}>{children}</section>
 }
 
 function Eyebrow({ icon, children, aside }: { icon?: ReactNode; children: ReactNode; aside?: ReactNode }) {
@@ -389,13 +424,11 @@ function landPhrase(bridge: BridgeView) {
 function NextBridgeCard({
   waiting,
   keptCount,
-  selected,
   onShow,
   onPicked,
 }: {
   waiting: Waiting | null
   keptCount: number
-  selected: boolean
   onShow: (id: string) => void
   onPicked: (result: Waiting) => void
 }) {
@@ -419,20 +452,7 @@ function NextBridgeCard({
 
   return (
     <SideCard>
-      <Eyebrow
-        icon={<BridgeIcon />}
-        aside={
-          <button
-            type="button"
-            onClick={() => void pickNew()}
-            disabled={picking}
-            className="-mr-2 flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[13px] text-[#c9d2dc] hover:bg-white/5 hover:text-white disabled:opacity-70"
-          >
-            <RefreshIcon spinning={picking} />
-            {picking ? 'Finding…' : 'Pick a new bridge'}
-          </button>
-        }
-      >
+      <Eyebrow icon={<BridgeIcon />}>
         Your next bridge
       </Eyebrow>
       <span className="sr-only" aria-live="polite">
@@ -459,14 +479,24 @@ function NextBridgeCard({
           <button
             type="button"
             onClick={() => onShow(bridge.id)}
-            aria-pressed={selected}
             className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-amber px-5 font-medium text-ink hover:bg-amber-deep"
           >
-            {selected ? 'Shown on the map' : 'Why these connect'}
+            See why they connect
           </button>
         </>
       ) : (
-        <p className="mt-3 text-sm text-muted">{waiting.message}</p>
+        <>
+          <p className="mt-3 text-sm text-muted">{waiting.message}</p>
+          <button
+            type="button"
+            onClick={() => void pickNew()}
+            disabled={picking}
+            className="mt-3 flex min-h-9 items-center gap-1.5 rounded-full border border-[#c9d2dc]/35 px-3 text-sm text-cream hover:border-amber disabled:opacity-70"
+          >
+            <RefreshIcon spinning={picking} />
+            {picking ? 'Looking…' : 'Look again'}
+          </button>
+        </>
       )}
       {error ? <p className="mt-2 text-sm text-amber">{error}</p> : null}
       <Link to="/bridge" className="mt-3 inline-block text-sm text-amber">
@@ -476,26 +506,15 @@ function NextBridgeCard({
   )
 }
 
-// The panel opens on the half of the map the route mostly is not on, so the route stays visible.
-function routeSide(bridge: BridgeView, lands: MapLand[]): 'left' | 'right' {
-  const xs = [bridge.anchor.landId, bridge.target.landId].map((id) => lands.find((land) => land.id === id)?.x).filter((x): x is number => x !== undefined)
-  if (xs.length === 0) return 'left'
-  return xs.reduce((sum, x) => sum + x, 0) / xs.length < 50 ? 'right' : 'left'
-}
-
 function BridgePanel({
   bridge,
-  side,
   isNext,
-  onClose,
   onKeep,
   onReplaced,
   onRemoved,
 }: {
   bridge: BridgeView
-  side: 'left' | 'right'
   isNext: boolean
-  onClose: () => void
   onKeep: (bridge: BridgeView) => void
   onReplaced: (result: Waiting) => void
   onRemoved: (id: string) => void
@@ -535,14 +554,7 @@ function BridgePanel({
     { key: 'to', label: bridge.target.onShelf || kept ? 'On your to-read shelf' : 'New to you', end: bridge.target },
   ]
   return (
-    <div
-      className={`absolute inset-x-3 bottom-3 z-40 max-h-[78%] overflow-auto rounded-2xl border border-[#ffd79a]/30 bg-[#0e1726]/95 p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md sm:w-[25rem] ${
-        side === 'right' ? 'sm:left-auto sm:right-4' : 'sm:left-4 sm:right-auto'
-      }`}
-    >
-      <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-[#c9d2dc] hover:bg-white/10">
-        ×
-      </button>
+    <div>
       <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{isNext ? 'Your next bridge' : kept ? 'A bridge you kept' : 'A bridge'}</p>
       <ol className="mt-3 space-y-3">
         {ends.map((item) => (
@@ -647,16 +659,12 @@ const MOOD_AXES = [
 
 function BookPanel({
   bookId,
-  side,
   bridgeTitle,
   onShowBridge,
-  onClose,
 }: {
   bookId: string
-  side: 'left' | 'right'
   bridgeTitle: string
   onShowBridge: () => void
-  onClose: () => void
 }) {
   const [book, setBook] = useState<BookDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -676,15 +684,8 @@ function BookPanel({
     : ''
   const long = (book?.description?.length ?? 0) > 320
   return (
-    <div
-      className={`absolute inset-x-3 bottom-3 z-40 max-h-[78%] overflow-auto rounded-2xl border border-[#ffd79a]/30 bg-[#0e1726]/95 p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md sm:w-[25rem] ${
-        side === 'right' ? 'sm:left-auto sm:right-4' : 'sm:left-4 sm:right-auto'
-      }`}
-    >
-      <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-[#c9d2dc] hover:bg-white/10">
-        ×
-      </button>
-      {error ? <p className="pr-8 text-sm text-amber">{error}</p> : null}
+    <div>
+      {error ? <p className="text-sm text-amber">{error}</p> : null}
       {!book && !error ? (
         <div className="flex gap-4" aria-busy="true">
           <span className="skeleton h-24 w-16 shrink-0 rounded-[4px] bg-white/10" />
@@ -697,7 +698,7 @@ function BookPanel({
       ) : null}
       {book ? (
         <>
-          <div className="flex gap-4 pr-6">
+          <div className="flex gap-4">
             <span className="shrink-0 [&>*]:!h-24 [&>*]:!w-16">
               <Cover url={book.coverUrl} title={book.title} />
             </span>
@@ -765,86 +766,152 @@ function SelectionPanel({
   selected,
   pair,
   link,
-  onClose,
+  links,
+  onSelectLand,
+  onSelectPair,
 }: {
   selected: MapLand[]
   pair: LandLink | null
   link: LandLink | null
-  onClose: () => void
+  links: LandLink[]
+  onSelectLand: (id: string) => void
+  onSelectPair: (a: string, b: string) => void
 }) {
-  let body: ReactNode = null
   if (link) {
-    body = (
+    return (
       <BookList
         eyebrow="The Unknown"
         title={`Toward ${link.toLand}`}
         note={`Unread books that lean ${link.toLand}. You have not read enough of that mood for a land yet. They share a thread with ${link.fromLand}.`}
         books={link.books}
+        total={link.bookCount}
       />
     )
-  } else if (pair) {
-    body = (
-      <BookList
-        eyebrow="Between lands"
-        title={`${pair.fromLand} and ${pair.toLand}`}
-        note={pair.bookCount > pair.books.length ? `${pair.bookCount} books in common. Showing ${pair.books.length}.` : 'Books these lands have in common.'}
-        books={pair.books}
-      />
-    )
-  } else if (selected.length === 2) {
-    body = (
+  }
+  if (selected.length === 2) {
+    const [first, second] = selected as [MapLand, MapLand]
+    return (
       <div>
-        <h2 className="font-serif text-2xl text-white">
-          {selected[0].name} and {selected[1].name}
-        </h2>
-        <p className="mt-2 text-sm text-muted">These lands do not share a book.</p>
-      </div>
-    )
-  } else if (selected.length === 1) {
-    const land = selected[0]
-    body = (
-      <div>
-        <BookList eyebrow="Lit" title={land.name} note={`${land.books.length} read here.`} books={land.books} />
-        {land.unread.length > 0 ? (
-          <div className="mt-5 border-t border-white/10 pt-4">
-            <BookList eyebrow="In the mist" title={`${land.unread.length} to read`} books={land.unread} compact />
-          </div>
-        ) : null}
-        <Link to="/bridge" className="mt-4 inline-block text-sm text-amber">
-          Find a bridge from here
-        </Link>
+        <BookList
+          eyebrow="Shared between"
+          title={`${first.name} and ${second.name}`}
+          note={pair ? `${pair.bookCount} ${pair.bookCount === 1 ? 'book' : 'books'} in common` : 'These lands do not share a book.'}
+          books={pair?.books ?? []}
+          total={pair?.bookCount}
+        />
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-white/10 pt-4">
+          {[first, second].map((land) => (
+            <button
+              key={land.id}
+              type="button"
+              onClick={() => onSelectLand(land.id)}
+              className="min-h-9 rounded-full border border-[#c9d2dc]/30 px-3 text-sm text-[#dfe6ee] hover:border-amber"
+            >
+              Open {land.name}
+            </button>
+          ))}
+        </div>
       </div>
     )
   }
-  if (!body) return null
+  const land = selected[0]
+  if (!land) return null
+  // The lands this one shares the most books with, so comparing two lands is a visible choice.
+  const neighbours = links
+    .filter((item) => !item.unknown && (item.fromLandId === land.id || item.toLandId === land.id))
+    .sort((a, b) => b.bookCount - a.bookCount)
+    .slice(0, 4)
   return (
-    <div className="absolute inset-x-3 bottom-3 z-40 max-h-[70%] overflow-auto rounded-2xl border border-[#c9d2dc]/25 bg-[#0e1726]/95 p-5 shadow-[0_16px_40px_rgba(0,0,0,0.45)] backdrop-blur-md sm:left-4 sm:right-auto sm:w-[23rem]">
-      <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full text-[#c9d2dc] hover:bg-white/10">
-        ×
-      </button>
-      {body}
+    <div>
+      <BookList
+        eyebrow="Land"
+        title={land.name}
+        note={`${land.books.length} read${land.unread.length > 0 ? ` · ${land.unread.length} to read` : ''}`}
+        books={land.books}
+      />
+      {land.unread.length > 0 ? (
+        <div className="mt-5 border-t border-white/10 pt-4">
+          <BookList eyebrow="In the mist" title={`${land.unread.length} to read`} books={land.unread} compact />
+        </div>
+      ) : null}
+      {neighbours.length > 0 ? (
+        <div className="mt-5 border-t border-white/10 pt-4">
+          <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">Shares books with</p>
+          <ul className="mt-2 space-y-1">
+            {neighbours.map((item) => {
+              const otherId = item.fromLandId === land.id ? item.toLandId : item.fromLandId
+              const otherName = item.fromLandId === land.id ? item.toLand : item.fromLand
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectPair(land.id, otherId)}
+                    className="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-2 text-left text-sm text-[#dfe6ee] hover:bg-white/5"
+                  >
+                    <span className="font-serif text-[1rem]">{otherName}</span>
+                    <span className="shrink-0 text-[#93a3b5]">
+                      {item.bookCount} {item.bookCount === 1 ? 'book' : 'books'} <span aria-hidden="true">›</span>
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ) : null}
+      <Link to="/bridge" className="mt-4 inline-block text-sm text-amber">
+        Find a bridge
+      </Link>
     </div>
   )
 }
 
-function BookList({ eyebrow, title, note, books, compact = false }: { eyebrow: string; title: string; note?: string; books: MapMember[]; compact?: boolean }) {
+const LIST_PREVIEW = 6
+
+function BookList({
+  eyebrow,
+  title,
+  note,
+  books,
+  total,
+  compact = false,
+}: {
+  eyebrow: string
+  title: string
+  note?: string
+  books: MapMember[]
+  // How many exist in all, when the list holds only some of them.
+  total?: number
+  compact?: boolean
+}) {
+  const [all, setAll] = useState(false)
+  const shown = all ? books : books.slice(0, LIST_PREVIEW)
+  const count = total ?? books.length
   return (
     <div>
       <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">{eyebrow}</p>
-      <h2 className={`mt-1 pr-8 font-serif text-white ${compact ? 'text-lg' : 'text-2xl'}`}>{title}</h2>
+      <h2 className={`mt-1 font-serif text-white ${compact ? 'text-lg' : 'text-2xl'}`}>{title}</h2>
       {note ? <p className="mt-1 text-sm text-muted">{note}</p> : null}
-      <ul className="mt-3 space-y-3">
-        {books.map((book) => (
-          <li key={book.bookId} className="flex gap-3">
-            <Cover url={book.coverUrl} title={book.title} />
-            <div className="min-w-0">
-              <p className="font-serif leading-tight text-white">{book.title}</p>
-              <p className="text-sm text-muted">{book.authors.join(', ')}</p>
-              {book.phrase ? <p className="mt-1 text-sm text-[#c4a36a]">{book.phrase}</p> : null}
-            </div>
-          </li>
-        ))}
-      </ul>
+      {shown.length > 0 ? (
+        <ul className="mt-3 space-y-3">
+          {shown.map((book) => (
+            <li key={book.bookId} className="flex gap-3">
+              <Cover url={book.coverUrl} title={book.title} />
+              <div className="min-w-0">
+                <p className="font-serif leading-tight text-white">{book.title}</p>
+                <p className="text-sm text-muted">{book.authors.join(', ')}</p>
+                {book.phrase ? <p className="mt-1 text-sm text-[#c4a36a]">{book.phrase}</p> : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {books.length > LIST_PREVIEW ? (
+        <button type="button" onClick={() => setAll((value) => !value)} className="mt-2 min-h-9 text-sm text-amber">
+          {all ? 'Show fewer' : `Show all ${books.length}`}
+        </button>
+      ) : null}
+      {all && count > books.length ? <p className="mt-1 text-xs text-[#93a3b5]">{count} in all. These are the closest {books.length}.</p> : null}
     </div>
   )
 }

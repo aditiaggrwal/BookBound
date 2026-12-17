@@ -362,7 +362,9 @@ function Island({
   onSelect: (id: string) => void
 }) {
   const place = placeFor(spot, ratio)
-  const label = count === 1 ? '1 book' : `${count} books`
+  // The label sits on the lower shore, lifted for islands near the bottom edge so it never runs off the map.
+  const height = place.width * ratio
+  const labelAt = clamp((88 - place.top) / height, 0.42, 0.74)
   // Fog builds slowly at first, so a land with a few unread books stays clear and a mostly-unread land is shrouded.
   const share = Math.min(MAX_MIST, unread / Math.max(1, count + unread))
   const mist = share ** 1.6 * 1.1
@@ -401,16 +403,18 @@ function Island({
             ) : null}
           </span>
         </span>
+        {/* The name sits on the island's shore, centred under it, so it is clear which island it names. */}
         <span
           aria-hidden="true"
-          className={`absolute top-[6%] z-[14] ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-start gap-1 whitespace-nowrap rounded-2xl border px-4 py-2 text-left backdrop-blur-md transition ${
-            spot.x > 70 ? 'right-[58%]' : 'left-[58%]'
-          } ${selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/90' : 'border-[#c9d2dc]/35 bg-[#0e1726]/70 group-hover:border-[#c9d2dc]/60'}`}
+          style={{ top: `${labelAt * 100}%` }}
+          className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-0.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-center backdrop-blur-md transition ${
+            selected ? 'border-[#e9c48c]/80 bg-[#0e1726]/90 shadow-[0_0_18px_rgba(233,196,140,0.35)]' : 'border-[#c9d2dc]/30 bg-[#0e1726]/75 group-hover:border-[#c9d2dc]/60'
+          }`}
         >
-          <span className="font-serif text-[15px] leading-none text-[#f4f7fb] xl:text-[17px]">{name}</span>
-          <span className="flex items-center gap-1.5 text-[12px] leading-none text-[#c9d2dc] xl:text-[13px]">
+          <span className="font-serif text-[14px] leading-tight text-[#f4f7fb] xl:text-[16px]">{name}</span>
+          <span className="flex items-center gap-1.5 text-[11px] leading-none text-[#c9d2dc] xl:text-[12px]">
             <OpenBook />
-            {label}
+            {count} read{unread > 0 ? <span className="text-[#93a3b5]">· {unread} to read</span> : null}
           </span>
         </span>
       </button>

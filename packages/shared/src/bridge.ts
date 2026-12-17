@@ -231,6 +231,15 @@ export function rankCandidates(
     .sort((a, b) => Number(a.looser) - Number(b.looser) || b.score - a.score || a.book.title.localeCompare(b.book.title))
 }
 
+// A bridge should lead somewhere: the best solid match on a different land wins over a closer one at home.
+// The anchor's own land is used only when nothing elsewhere connects except loosely, or when the dial asks for
+// the familiar (below the default).
+export function pickBridge(anchor: BridgeBook, ranked: RankedCandidate[], surprise = DEFAULT_SURPRISE): RankedCandidate | null {
+  const first = ranked[0] ?? null
+  if (surprise < DEFAULT_SURPRISE || anchor.landId === null) return first
+  return ranked.find((candidate) => !candidate.looser && candidate.book.landId !== anchor.landId) ?? first
+}
+
 const AXIS_LABEL: Record<TagAxis, string> = { atmosphere: 'atmosphere', style: 'style', idea: 'idea' }
 
 export function countWords(text: string): number {

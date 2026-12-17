@@ -5,6 +5,7 @@ import {
   commonnessWeight,
   DEFAULT_SURPRISE,
   isPlaceholderPhrase,
+  pickBridge,
   type PhraseWeight,
   rankCandidates,
   type BridgeBook,
@@ -169,7 +170,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     ranked = rankCandidates(anchor, catalog, { surprise, exclude, weight })
   }
 
-  const best = ranked[0]
+  const best = pickBridge(anchor, ranked, surprise)
   if (!best) {
     return {
       bridge: null,
