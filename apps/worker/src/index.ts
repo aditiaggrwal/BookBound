@@ -24,6 +24,15 @@ if (embeddingMode() === 'fixture' && resolveMode() !== 'fixture') {
 const connection = await waitForDb()
 let limitStreak = 0
 
+// A job left 'running' by a worker that was stopped or crashed is never picked up again. Put it back in the queue.
+const recovered = await connection.client`
+  UPDATE enrichment_jobs
+  SET status = 'pending', started_at = NULL
+  WHERE status = 'running' AND (started_at IS NULL OR started_at < now() - interval '10 minutes')
+  RETURNING id
+`
+if (recovered.length > 0) console.log(`Requeued ${recovered.length} jobs left running by an earlier worker`)
+
 while (!stopped) {
   const claimed = await connection.client<{ id: string; book_id: string; attempts: number }[]>`
     UPDATE enrichment_jobs

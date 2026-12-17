@@ -11,8 +11,27 @@ atmosphere answers how it feels to be inside the book. Examples: uncanny wonder,
 style answers how it is written. Examples: field-note voice, spare prose, unreliable narrator.
 idea answers what it is really about. Examples: nature unbothered by humans, grief and rebuilding.
 confidence is from 0 to 1. Use below 0.6 when the text barely supports the phrase.
-evidence is a short quote copied from the description, or one subject heading copied exactly. Do not invent evidence.
+evidence is a short quote copied word for word from the description, or one subject heading copied exactly. Every phrase needs it, style phrases too: for style, quote the words in the description that show or describe how the book is written. Do not paraphrase, join or shorten quotes with ellipses. Do not invent evidence.
 Do not praise the book. Do not add events that are not in the description.`
+
+const PHRASE_SCHEMA = {
+  type: 'object',
+  properties: {
+    phrase: { type: 'string' },
+    confidence: { type: 'number' },
+    evidence: { type: 'string' },
+  },
+  required: ['phrase', 'confidence', 'evidence'],
+}
+const AXIS_SCHEMA = { type: 'array', items: PHRASE_SCHEMA, minItems: 3, maxItems: 6 }
+
+// The JSON shape the model must return, for providers that enforce a response schema.
+export const TAG_SCHEMA = {
+  type: 'object',
+  properties: { atmosphere: AXIS_SCHEMA, style: AXIS_SCHEMA, idea: AXIS_SCHEMA },
+  required: ['atmosphere', 'style', 'idea'],
+  propertyOrdering: ['atmosphere', 'style', 'idea'],
+}
 
 export class TagValidationError extends Error {
   constructor(message: string) {
@@ -70,13 +89,37 @@ export function foldText(value: string): string {
     .trim()
 }
 
-export function citeTags(sets: TagSets, source: { description: string; subjects: string[] }): TagSets {
-  const haystack = foldText(`${source.description}\n${source.subjects.join('\n')}`)
+// Evidence counts as cited when it is in the source. A quote the model shortened with an ellipsis counts
+// when every piece between the ellipses is in the source, in that order.
+function isCited(evidence: string, haystack: string): boolean {
+  const pieces = foldText(evidence)
+    .split(/\s*(?:\.\s*\.\s*\.|…)\s*/)
+    .map((piece) => piece.trim())
+    .filter(Boolean)
+  if (pieces.length === 0) return false
+  let from = 0
+  for (const piece of pieces) {
+    const at = haystack.indexOf(piece, from)
+    if (at === -1) return false
+    from = at + piece.length
+  }
+  return true
+}
+
+// The title counts as a source too (it often carries the subtitle), and the subjects can be quoted as a list.
+export function citeTags(sets: TagSets, source: { title?: string; description: string; subjects: string[] }): TagSets {
+  const haystack = foldText(
+    [source.title ?? '', source.description, source.subjects.join('\n'), source.subjects.join('; '), source.subjects.join(', ')].join('\n'),
+  )
   const cited = {} as TagSets
   for (const axis of AXES) {
-    cited[axis] = sets[axis].filter((phrase) => haystack.includes(foldText(phrase.evidence)))
+    cited[axis] = sets[axis].filter((phrase) => isCited(phrase.evidence, haystack))
     if (cited[axis].length < 3 || cited[axis].length > 6) {
-      throw new TagValidationError(`${axis} evidence is not in the description or subjects.`)
+      const missing = sets[axis]
+        .filter((phrase) => !cited[axis].includes(phrase))
+        .map((phrase) => `"${phrase.evidence}"`)
+        .join(', ')
+      throw new TagValidationError(`${axis} evidence is not in the description or subjects: ${missing}`)
     }
   }
   return cited

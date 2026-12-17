@@ -138,9 +138,19 @@ export async function fetchOpenLibraryWork(workKey: string): Promise<{ descripti
   return { description: readDescription(record.description), subjects }
 }
 
-export async function lookupGoogleBooks(isbn: string, apiKey: string): Promise<Pick<BookCandidate, 'description' | 'subjects' | 'coverUrl' | 'language' | 'year'> | null> {
-  const url = `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(isbn)}&key=${encodeURIComponent(apiKey)}`
-  const payload = await fetchJson(url)
+// Finds a book on Google Books by ISBN, or by title and first author when there is no ISBN.
+// The key is optional: without one, requests share Google's anonymous quota.
+export async function lookupGoogleBooks(
+  query: { isbn?: string | null; title: string; authors: string[] },
+  apiKey?: string,
+): Promise<Pick<BookCandidate, 'description' | 'subjects' | 'coverUrl' | 'language' | 'year'> | null> {
+  const author = query.authors[0]?.trim()
+  const q = query.isbn
+    ? `isbn:${query.isbn}`
+    : `intitle:"${query.title.replace(/"/g, '')}"${author ? ` inauthor:"${author.replace(/"/g, '')}"` : ''}`
+  const params = new URLSearchParams({ q, maxResults: '1' })
+  if (apiKey) params.set('key', apiKey)
+  const payload = await fetchJson(`https://www.googleapis.com/books/v1/volumes?${params}`)
   if (!payload || typeof payload !== 'object' || !('items' in payload) || !Array.isArray(payload.items)) return null
   const info = payload.items[0]?.volumeInfo as
     | {

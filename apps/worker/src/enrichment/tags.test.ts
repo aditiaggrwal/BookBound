@@ -76,6 +76,35 @@ describe('citation and usability', () => {
     expect(() => citeTags(raw, { description, subjects })).toThrow(/style evidence/)
   })
 
+  it('accepts a quote shortened with an ellipsis when each piece is in the source, in order', () => {
+    const raw = parseTagSets(sets(3))
+    raw.style[0] = { ...raw.style[0]!, evidence: 'The circus arrives... leaves a hush over the city' }
+    raw.style[1] = { ...raw.style[1]!, evidence: 'Two rivals . . . private magic' }
+    raw.style[2] = { ...raw.style[2]!, evidence: 'Memory keeps… after the lights go out' }
+    expect(citeTags(raw, { description, subjects }).style).toHaveLength(3)
+  })
+
+  it('rejects an ellipsis quote whose pieces are out of order or invented', () => {
+    const raw = parseTagSets(sets(3))
+    raw.style[0] = { ...raw.style[0]!, evidence: 'private magic... The circus arrives' }
+    expect(() => citeTags(raw, { description, subjects })).toThrow(/style evidence/)
+    raw.style[0] = { ...raw.style[0]!, evidence: 'The circus arrives... in a storm' }
+    expect(() => citeTags(raw, { description, subjects })).toThrow(/style evidence/)
+  })
+
+  it('accepts the title and a quoted list of subjects as evidence', () => {
+    const raw = parseTagSets(sets(3))
+    raw.idea[0] = { ...raw.idea[0]!, evidence: 'Circus; Magic' }
+    raw.idea[1] = { ...raw.idea[1]!, evidence: 'A Novel of Rival Magicians' }
+    expect(citeTags(raw, { title: 'The Night Circus: A Novel of Rival Magicians', description, subjects }).idea).toHaveLength(3)
+  })
+
+  it('names the evidence it could not find, so a retry can fix it', () => {
+    const raw = parseTagSets(sets(3))
+    raw.style[0] = { ...raw.style[0]!, evidence: 'a quote nobody wrote' }
+    expect(() => citeTags(raw, { description, subjects })).toThrow(/"a quote nobody wrote"/)
+  })
+
   it('marks confidence below 0.6 as stored but unused', () => {
     expect(isUsable(0.6)).toBe(true)
     expect(isUsable(0.59)).toBe(false)
