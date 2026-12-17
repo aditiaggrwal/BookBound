@@ -32,6 +32,7 @@ export {
   DEFAULT_SURPRISE,
   MAX_EXPLANATION_WORDS,
   phraseOverlap,
+  pickBridge,
   rankCandidates,
   scoreCandidate,
   templateExplanation,
