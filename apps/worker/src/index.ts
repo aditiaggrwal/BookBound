@@ -52,12 +52,12 @@ while (!stopped) {
     continue
   }
   try {
-    await enrichBook(connection.db, job.book_id)
+    const outcome = await enrichBook(connection.db, job.book_id)
     await connection.db
       .update(enrichmentJobs)
       .set({ status: 'done', finishedAt: new Date(), error: null })
       .where(eq(enrichmentJobs.id, job.id))
-    console.log(`Tagged book ${job.book_id}`)
+    console.log(outcome === 'tagged' ? `Tagged book ${job.book_id}` : `Skipped book ${job.book_id}: too little text to tag`)
     limitStreak = 0
     if (resolveMode() === 'gemini') await sleep(2000)
   } catch (error) {
