@@ -82,9 +82,6 @@ export type AtlasUnknown = {
   y: number
 }
 
-// Fog density is the share of a land's books still unread, capped so a land is never fully hidden.
-const MAX_MIST = 0.9
-
 // A bridge drawn on the map: from the island of a book you loved to the island of one you have not read.
 export type AtlasRoute = {
   id: string
@@ -203,7 +200,7 @@ export function Atlas({
             )
           })}
         </ul>
-        <CloudLayer lands={lands} unknown={unknown} spots={spots} ratio={ratio} />
+        <CloudLayer unknown={unknown} spots={spots} ratio={ratio} />
         <svg className="absolute inset-0 z-30 h-full w-full" style={{ pointerEvents: 'none' }} viewBox="0 0 100 100" preserveAspectRatio="none" role="group" aria-label="Paths between islands">
           {drawn.map((link) => (
             <g key={link.id}>
@@ -365,9 +362,6 @@ function Island({
   // The label sits on the lower shore, lifted for islands near the bottom edge so it never runs off the map.
   const height = place.width * ratio
   const labelAt = clamp((88 - place.top) / height, 0.42, 0.74)
-  // Fog builds slowly at first, so a land with a few unread books stays clear and a mostly-unread land is shrouded.
-  const share = Math.min(MAX_MIST, unread / Math.max(1, count + unread))
-  const mist = share ** 1.6 * 1.1
   return (
     <li className="absolute" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
       <button
@@ -394,13 +388,6 @@ function Island({
               className="island-lights absolute inset-0 h-full w-full object-contain"
               style={{ animationDelay: LIGHT_DELAY[biome] ?? '-1s', animationDuration: LIGHT_DURATION[biome] ?? '4.2s' }}
             />
-            {mist > 0.02 ? (
-              <span
-                aria-hidden="true"
-                className={`island-mist ${selected ? 'island-mist-thin' : ''}`}
-                style={{ opacity: mist, animationDelay: LIGHT_DELAY[biome] ?? '-1s' }}
-              />
-            ) : null}
           </span>
         </span>
         {/* The name sits on the island's shore, centred under it, so it is clear which island it names. */}
@@ -678,47 +665,16 @@ function bank(cx: number, cy: number, radius: number, seed: number, density = 1)
   })
 }
 
-// Edge points where fog can gather, in map percent. A bank is left out when an island sits under it.
-const BANK_SPOTS = [
-  { x: 2, y: 4 },
-  { x: 50, y: -2 },
-  { x: 98, y: 6 },
-  { x: 103, y: 48 },
-  { x: 97, y: 96 },
-  { x: 52, y: 103 },
-  { x: 3, y: 95 },
-  { x: -3, y: 50 },
-  { x: 28, y: 100 },
-  { x: 76, y: 101 },
-  { x: 76, y: -1 },
-  { x: 24, y: -1 },
-]
-
-function CloudLayer({ lands, unknown, spots, ratio }: { lands: AtlasLand[]; unknown: AtlasUnknown[]; spots: Spots; ratio: number }) {
+function CloudLayer({ unknown, spots, ratio }: { unknown: AtlasUnknown[]; spots: Spots; ratio: number }) {
   const width = 100 * ratio
   const toView = (x: number, y: number) => ({ x: x * ratio, y })
-  const islands = lands.map((land) => {
-    const place = placeFor(spots.get(land.id)!, ratio)
-    const height = place.width * ratio
-    return { place, height, centre: { x: place.left + place.width / 2, y: place.top + height / 2 } }
-  })
+  // Fog gathers only over the Unknown: lands you have charted sit in clear water.
   const puffs: Puff[] = []
-  BANK_SPOTS.forEach((spot, index) => {
-    const covered = islands.some(({ centre, place }) => Math.hypot(centre.x - spot.x, (centre.y - spot.y) / ratio) < place.width * 0.62 + 6)
-    if (covered) return
-    const at = toView(spot.x, spot.y)
-    puffs.push(...bank(at.x, at.y, 17 * Math.min(1, ratio), 101 + index * 37))
-  })
   unknown.forEach((land, index) => {
     const place = placeFor(spots.get(land.id)!, ratio)
     const height = place.width * ratio
     const at = toView(place.left + place.width / 2, place.top + height * 0.7)
     puffs.push(...bank(at.x, at.y, place.width * ratio * 0.75, 503 + index * 61, 0.9))
-  })
-  // Low mist around each island's base, so the islands sit in the same weather as the sea.
-  const mist: Puff[] = islands.flatMap(({ place, height }, index) => {
-    const at = toView(place.left + place.width / 2, place.top + height * 0.86)
-    return bank(at.x, at.y, place.width * ratio * 0.46, 907 + index * 29, 0.42).map((puff) => ({ ...puff, ry: puff.ry * 0.55 }))
   })
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[12]">
@@ -738,7 +694,7 @@ function CloudLayer({ lands, unknown, spots, ratio }: { lands: AtlasLand[]; unkn
           </filter>
         </defs>
         <g filter="url(#cloud-edge)">
-          {[...puffs, ...mist].map((puff, index) => (
+          {puffs.map((puff, index) => (
             <ellipse key={index} cx={puff.cx} cy={puff.cy} rx={puff.rx} ry={puff.ry} fill="url(#cloud-fill)" opacity={puff.opacity} />
           ))}
         </g>
