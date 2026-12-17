@@ -76,6 +76,12 @@ describe('citation and usability', () => {
     expect(() => citeTags(raw, { description, subjects })).toThrow(/style evidence/)
   })
 
+  it('names the evidence it could not find, so a retry can fix it', () => {
+    const raw = parseTagSets(sets(3))
+    raw.style[0] = { ...raw.style[0]!, evidence: 'a quote nobody wrote' }
+    expect(() => citeTags(raw, { description, subjects })).toThrow(/"a quote nobody wrote"/)
+  })
+
   it('marks confidence below 0.6 as stored but unused', () => {
     expect(isUsable(0.6)).toBe(true)
     expect(isUsable(0.59)).toBe(false)

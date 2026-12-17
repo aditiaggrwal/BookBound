@@ -6,6 +6,7 @@ import type { TagAxis, TagSets } from '@bookbound/shared'
 import { completeJson, embedTexts, resolveMode } from '@bookbound/shared/llm'
 import {
   PROMPT_VERSION,
+  TAG_SCHEMA,
   TAGGING_PROMPT,
   citeTags,
   embeddingTexts,
@@ -22,11 +23,11 @@ const AXES: TagAxis[] = ['atmosphere', 'style', 'idea']
 async function generateSharedTags(input: { title: string; authors: string[]; description: string; subjects: string[] }): Promise<TagSets> {
   if (resolveMode() === 'fixture') return fixtureTags(input)
   let lastError = 'The tag response was empty.'
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const correction = attempt === 0 ? '' : `\n\nThe previous answer was rejected: ${lastError}. Return corrected JSON only.`
     const user = `Title: ${input.title}\nAuthors: ${input.authors.join(', ')}\nSubjects: ${input.subjects.join('; ')}\nDescription:\n${input.description.slice(0, 6000)}${correction}`
     try {
-      const raw = extractJson(await completeJson(TAGGING_PROMPT, user))
+      const raw = extractJson(await completeJson(TAGGING_PROMPT, user, { schema: TAG_SCHEMA }))
       return citeTags(parseTagSets(raw), input)
     } catch (error) {
       lastError = error instanceof Error ? error.message : 'The tag response was invalid.'
@@ -71,10 +72,13 @@ export async function enrichBook(db: Database, bookId: string): Promise<void> {
     }
   }
 
-  if ((!description || description.length < 120) && process.env.GOOGLE_BOOKS_API_KEY && (book.isbn13 || book.isbn10)) {
-    const google = await lookupGoogleBooks(book.isbn13 ?? book.isbn10 ?? '', process.env.GOOGLE_BOOKS_API_KEY)
+  if (!description || description.length < 120) {
+    const google = await lookupGoogleBooks(
+      { isbn: book.isbn13 ?? book.isbn10, title: book.title, authors: book.authors },
+      process.env.GOOGLE_BOOKS_API_KEY || undefined,
+    ).catch(() => null)
     if (google) {
-      if (!description && google.description) {
+      if (google.description && google.description.length > (description?.length ?? 0)) {
         description = google.description
         metadataSource = 'google-books'
       }

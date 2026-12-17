@@ -39,11 +39,16 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
   return response.json()
 }
 
-export async function completeJson(system: string, user: string, options: { timeoutMs?: number } = {}): Promise<string> {
+// schema, when given, is an OpenAPI-style response schema. Gemini enforces it; the other providers rely on the prompt.
+export async function completeJson(
+  system: string,
+  user: string,
+  options: { timeoutMs?: number; schema?: Record<string, unknown> } = {},
+): Promise<string> {
   const mode = resolveMode()
   const timeoutMs = options.timeoutMs ?? 45_000
   if (mode === 'openai') {
-    const payload = await postJson(
+    const payload = await withRetry(() => postJson(
       'https://api.openai.com/v1/chat/completions',
       { authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ''}` },
       {
@@ -56,29 +61,33 @@ export async function completeJson(system: string, user: string, options: { time
         ],
       },
       timeoutMs,
-    )
+    ))
     const text = (payload as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content
     if (!text) throw new Error('The language model returned an empty reply.')
     return text
   }
   if (mode === 'gemini') {
     const model = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
-    const payload = await postJson(
+    const payload = await withRetry(() => postJson(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       { 'x-goog-api-key': process.env.GEMINI_API_KEY ?? '' },
       {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+          ...(options.schema ? { responseSchema: options.schema } : {}),
+        },
       },
       timeoutMs,
-    )
+    ))
     const parts = (payload as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates?.[0]?.content?.parts ?? []
     const text = parts.map((part) => part.text).filter(Boolean).join('\n')
     if (!text) throw new Error('The language model returned an empty reply.')
     return text
   }
-  const payload = await postJson(
+  const payload = await withRetry(() => postJson(
     'https://api.anthropic.com/v1/messages',
     {
       'x-api-key': process.env.ANTHROPIC_API_KEY ?? '',
@@ -92,7 +101,7 @@ export async function completeJson(system: string, user: string, options: { time
       messages: [{ role: 'user', content: user }],
     },
     timeoutMs,
-  )
+  ))
   const blocks = (payload as { content?: Array<{ type?: string; text?: string }> }).content ?? []
   const text = blocks
     .filter((block) => block.type === 'text' && block.text)

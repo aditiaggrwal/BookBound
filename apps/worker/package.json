@@ -6,7 +6,8 @@
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "reembed": "tsx src/reembed.ts"
+    "reembed": "tsx src/reembed.ts",
+    "requeue": "tsx src/requeue.ts"
   },
   "dependencies": {
     "@bookbound/db": "workspace:*",
