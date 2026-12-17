@@ -106,8 +106,11 @@ function isCited(evidence: string, haystack: string): boolean {
   return true
 }
 
-export function citeTags(sets: TagSets, source: { description: string; subjects: string[] }): TagSets {
-  const haystack = foldText(`${source.description}\n${source.subjects.join('\n')}`)
+// The title counts as a source too (it often carries the subtitle), and the subjects can be quoted as a list.
+export function citeTags(sets: TagSets, source: { title?: string; description: string; subjects: string[] }): TagSets {
+  const haystack = foldText(
+    [source.title ?? '', source.description, source.subjects.join('\n'), source.subjects.join('; '), source.subjects.join(', ')].join('\n'),
+  )
   const cited = {} as TagSets
   for (const axis of AXES) {
     cited[axis] = sets[axis].filter((phrase) => isCited(phrase.evidence, haystack))

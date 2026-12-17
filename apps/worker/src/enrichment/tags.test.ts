@@ -92,6 +92,13 @@ describe('citation and usability', () => {
     expect(() => citeTags(raw, { description, subjects })).toThrow(/style evidence/)
   })
 
+  it('accepts the title and a quoted list of subjects as evidence', () => {
+    const raw = parseTagSets(sets(3))
+    raw.idea[0] = { ...raw.idea[0]!, evidence: 'Circus; Magic' }
+    raw.idea[1] = { ...raw.idea[1]!, evidence: 'A Novel of Rival Magicians' }
+    expect(citeTags(raw, { title: 'The Night Circus: A Novel of Rival Magicians', description, subjects }).idea).toHaveLength(3)
+  })
+
   it('names the evidence it could not find, so a retry can fix it', () => {
     const raw = parseTagSets(sets(3))
     raw.style[0] = { ...raw.style[0]!, evidence: 'a quote nobody wrote' }
