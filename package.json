@@ -7,6 +7,8 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "build": "pnpm --filter @bookbound/web build && node scripts/bundle-api.mjs && node scripts/migrate.mjs --if-configured",
+    "start": "node scripts/start.mjs",
     "test": "node scripts/run.mjs test",
     "typecheck": "node scripts/run.mjs typecheck",
     "db:migrate": "node scripts/migrate.mjs",

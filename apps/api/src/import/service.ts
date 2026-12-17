@@ -92,7 +92,7 @@ async function gatherCandidates(db: Database, row: ParsedBook, openLibrary: { do
   }
 }
 
-export async function upsertBook(db: Database, candidate: BookCandidate): Promise<string> {
+async function findBook(db: Database, candidate: BookCandidate): Promise<BookRow | null> {
   const matches: BookRow[] = []
   if (candidate.bookId) {
     matches.push(...(await db.select().from(books).where(eq(books.id, candidate.bookId)).limit(1)))
@@ -107,7 +107,12 @@ export async function upsertBook(db: Database, candidate: BookCandidate): Promis
     if (matches.length > 0 || isbn.length !== 13) continue
     matches.push(...(await db.select().from(books).where(eq(books.isbn13, isbn)).limit(1)))
   }
-  const existing = matches[0]
+  return matches[0] ?? null
+}
+
+/** Add a book to the shared catalog, or fill gaps in the matching one. Only for candidates the server found itself. */
+export async function upsertBook(db: Database, candidate: BookCandidate): Promise<string> {
+  const existing = await findBook(db, candidate)
   if (existing) {
     await db
       .update(books)
@@ -128,13 +133,13 @@ export async function upsertBook(db: Database, candidate: BookCandidate): Promis
   try {
     await db.insert(books).values({
       id,
-      title: candidate.title,
-      authors: candidate.authors.length > 0 ? candidate.authors : ['Unknown'],
+      title: candidate.title.slice(0, 500),
+      authors: (candidate.authors.length > 0 ? candidate.authors : ['Unknown']).slice(0, 20).map((name) => name.slice(0, 200)),
       isbn13: candidate.isbn13,
       isbn10: candidate.isbn10,
       year: candidate.year,
-      description: candidate.description,
-      subjects: candidate.subjects,
+      description: candidate.description ? candidate.description.slice(0, 8000) : null,
+      subjects: candidate.subjects.slice(0, 40).map((subject) => subject.slice(0, 120)),
       coverUrl: candidate.coverUrl,
       language: candidate.language,
       thin: false,
@@ -150,6 +155,29 @@ export async function upsertBook(db: Database, candidate: BookCandidate): Promis
     }
     throw error
   }
+}
+
+/**
+ * A book a visitor picked in the browser. The catalog is shared, so the visitor's copy of the metadata is not
+ * trusted: a book already in the catalog is used as it is, and a new one is looked up again on Open Library.
+ */
+export async function resolveClientBook(db: Database, candidate: BookCandidate): Promise<string> {
+  const existing = await findBook(db, candidate)
+  if (existing) return existing.id
+  let remote: BookCandidate[] = []
+  try {
+    if (candidate.isbn13) remote = await searchOpenLibrary({ isbn: candidate.isbn13, limit: 3 })
+    if (remote.length === 0 && candidate.isbn10) remote = await searchOpenLibrary({ isbn: candidate.isbn10, limit: 3 })
+    if (remote.length === 0 && candidate.openLibraryKey) {
+      const key = candidate.openLibraryKey.startsWith('/') ? candidate.openLibraryKey : `/${candidate.openLibraryKey}`
+      remote = (await searchOpenLibrary({ q: `key:${key}`, limit: 3 })).filter((item) => item.openLibraryKey === key)
+    }
+  } catch {
+    throw new HttpError('Open Library could not be reached to check that book. Try again in a moment.', 503)
+  }
+  const trusted = remote[0]
+  if (!trusted) throw new HttpError('Choose a book from the search results.', 400)
+  return upsertBook(db, trusted)
 }
 
 export async function linkUserBook(
@@ -273,7 +301,8 @@ export async function importRowsForBatch(db: Database, userId: string, batchId: 
   for (const input of rows) {
     if (!input || typeof input !== 'object') continue
     const sourceIndex = (input as { sourceIndex?: unknown }).sourceIndex
-    if (typeof sourceIndex !== 'number' || !Number.isInteger(sourceIndex) || sourceIndex < 0) continue
+    // A batch holds at most the number of rows it was opened with, so one batch cannot grow without end.
+    if (typeof sourceIndex !== 'number' || !Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= batch.totalRows) continue
     const parsed = coerceParsedBook(input)
     if (!parsed) continue
     const existing = await db
@@ -380,7 +409,8 @@ export async function resolveImportRow(db: Database, userId: string, rowId: stri
   }
   const candidate = action === 'choose' ? coerceCandidate(chosen) : record.candidate
   if (!candidate) throw new HttpError('Choose a book before accepting this row.', 400)
-  const bookId = await upsertBook(db, candidate)
+  // Accept uses the match the server found; a choice made in the browser is checked again.
+  const bookId = action === 'choose' ? await resolveClientBook(db, candidate) : await upsertBook(db, candidate)
   const stored = batch.useReviewText ? record.original : { ...record.original, review: null }
   const link = await linkUserBook(db, userId, bookId, stored, 'import')
   await enqueueEnrichment(db, bookId)
@@ -417,7 +447,7 @@ export async function addFavorite(
 ) {
   const candidate = coerceCandidate(candidateInput)
   if (!candidate) throw new HttpError('Choose a book from the search results.', 400)
-  const bookId = await upsertBook(db, candidate)
+  const bookId = await resolveClientBook(db, candidate)
   const action = await linkUserBook(
     db,
     userId,

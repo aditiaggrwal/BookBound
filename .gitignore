@@ -7,3 +7,6 @@ dist
 coverage
 *.tsbuildinfo
 .vite
+/public
+.vercel
+api/app.bundle.mjs

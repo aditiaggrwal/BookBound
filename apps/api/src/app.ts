@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import type { Context } from 'hono'
 import type { Database } from '@bookbound/db'
 import { HttpError, limit } from './http'
 import {
@@ -12,11 +14,29 @@ import {
   searchCatalog,
 } from './import/service'
 import type { ReviewAction } from './import/match'
-import { getUser } from './session'
+import { clientIp, getUser } from './session'
 import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
 import { bridgeAnchors, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, removeBridge, saveBridge, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet, setRating } from './review/service'
+
+const HOUR = 60 * 60 * 1000
+
+/** Postgres error codes and messages that mean the database could not be reached, not that the request was wrong. */
+const UNREACHABLE_CODES = new Set(['57P01', '57P03', '08001', '08006', 'CONNECT_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND'])
+
+/**
+ * Tag review is for whoever runs BookBound. With REVIEW_ADMIN_TOKEN set, requests must carry it in an
+ * x-review-admin header. Without it, review stays open in local development and is closed in production.
+ */
+function requireReviewAdmin(c: Context) {
+  const expected = process.env.REVIEW_ADMIN_TOKEN?.trim()
+  if (!expected) {
+    if (process.env.VERCEL || process.env.NODE_ENV === 'production') throw new HttpError('Tag review is not available.', 403)
+    return
+  }
+  if (c.req.header('x-review-admin')?.trim() !== expected) throw new HttpError('Tag review is not available.', 403)
+}
 
 export function createApp(state: { db: Database | null }) {
   const app = new Hono()
@@ -24,14 +44,24 @@ export function createApp(state: { db: Database | null }) {
   app.onError((error, c) => {
     if (error instanceof HttpError) return c.json({ message: error.message }, error.status as 400)
     console.error(error)
+    const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : ''
+    if (code === '42P01') {
+      return c.json({ message: 'BookBound is preparing its database. Wait a moment and try again.' }, 503)
+    }
+    if (UNREACHABLE_CODES.has(code)) {
+      return c.json({ message: 'BookBound could not reach its database. Try again in a moment.' }, 503)
+    }
     return c.json({ message: 'Something went wrong. Try again.' }, 500)
   })
 
-  app.use('*', async (c, next) => {
-    const length = Number(c.req.header('content-length') ?? 0)
-    if (length > 2_000_000) return c.json({ message: 'That upload is too large. Send a smaller batch.' }, 413)
-    await next()
-  })
+  // Counts the bytes actually read, so a missing or false Content-Length cannot get past it.
+  app.use(
+    '*',
+    bodyLimit({
+      maxSize: 2_000_000,
+      onError: (c) => c.json({ message: 'That upload is too large. Send a smaller batch.' }, 413),
+    }),
+  )
 
   app.get('/api/health', (c) => c.json({ ok: state.db !== null }))
 
@@ -47,6 +77,7 @@ export function createApp(state: { db: Database | null }) {
   }
 
   app.post('/api/import/batches', async (c) => {
+    limit(`import:ip:${clientIp(c)}`, 60, HOUR)
     const user = await getUser(c, db())
     limit(`import:${user.id}`, 30, 60 * 60 * 1000)
     const body = await c.req.json().catch(() => null)
@@ -58,7 +89,8 @@ export function createApp(state: { db: Database | null }) {
 
   app.post('/api/import/batches/:id/rows', async (c) => {
     const user = await getUser(c, db())
-    limit(`rows:${user.id}`, 400, 60 * 60 * 1000)
+    limit(`rows:${user.id}`, 400, HOUR)
+    limit(`rows:ip:${clientIp(c)}`, 800, HOUR)
     const body = await c.req.json().catch(() => null)
     const rows = body && typeof body === 'object' && 'rows' in body && Array.isArray(body.rows) ? body.rows : null
     if (!rows) throw new HttpError('Send the books as a list.', 400)
@@ -82,6 +114,7 @@ export function createApp(state: { db: Database | null }) {
   })
 
   app.post('/api/import/rows/:id/:action', async (c) => {
+    limit(`resolve:ip:${clientIp(c)}`, 600, HOUR)
     const user = await getUser(c, db())
     const action = c.req.param('action')
     if (action !== 'accept' && action !== 'skip' && action !== 'choose') {
@@ -94,6 +127,7 @@ export function createApp(state: { db: Database | null }) {
   })
 
   app.get('/api/books/search', async (c) => {
+    limit(`search:ip:${clientIp(c)}`, 60, 60 * 1000)
     const user = await getUser(c, db())
     limit(`search:${user.id}`, 40, 60 * 1000)
     const query = c.req.query('q') ?? ''
@@ -120,7 +154,9 @@ export function createApp(state: { db: Database | null }) {
   })
 
   app.post('/api/library/favorites', async (c) => {
+    limit(`favorites:ip:${clientIp(c)}`, 120, HOUR)
     const user = await getUser(c, db())
+    limit(`favorites:${user.id}`, 60, HOUR)
     const body = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || !('candidate' in body)) {
       throw new HttpError('Choose a book from the search results.', 400)
@@ -141,13 +177,17 @@ export function createApp(state: { db: Database | null }) {
   })
 
   app.post('/api/library/:bookId/retry', async (c) => {
+    limit(`retry:ip:${clientIp(c)}`, 60, HOUR)
     const user = await getUser(c, db())
+    limit(`retry:${user.id}`, 30, HOUR)
     await retryTagging(db(), user.id, c.req.param('bookId'))
     return c.json({ ok: true })
   })
 
   app.post('/api/review/seed', async (c) => {
+    requireReviewAdmin(c)
     await getUser(c, db())
+    limit('review:seed', 5, HOUR)
     return c.json(await loadReviewSeed(db()))
   })
 
@@ -208,11 +248,13 @@ export function createApp(state: { db: Database | null }) {
   })
 
   app.get('/api/review/tags', async (c) => {
+    requireReviewAdmin(c)
     await getUser(c, db())
     return c.json(await reviewSet(db()))
   })
 
   app.post('/api/review/tags', async (c) => {
+    requireReviewAdmin(c)
     const user = await getUser(c, db())
     const body = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || typeof body.bookId !== 'string' || typeof body.accurate !== 'boolean') {
