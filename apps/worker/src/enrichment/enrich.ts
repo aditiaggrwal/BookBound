@@ -36,7 +36,8 @@ async function generateSharedTags(input: { title: string; authors: string[]; des
   throw new Error(lastError)
 }
 
-export async function enrichBook(db: Database, bookId: string): Promise<void> {
+// Returns 'skipped' when the book has too little text to tag, after saving whatever metadata was found.
+export async function enrichBook(db: Database, bookId: string): Promise<'tagged' | 'skipped'> {
   const found = await db.select().from(books).where(eq(books.id, bookId)).limit(1)
   const book = found[0]
   if (!book) throw new Error('This book is no longer in the catalog.')
@@ -64,6 +65,19 @@ export async function enrichBook(db: Database, bookId: string): Promise<void> {
         openLibraryKey = openLibraryKey ?? hit.openLibraryKey
       }
     }
+    if (!workKey) {
+      // No ISBN, or Open Library doesn't know it: look the book up by title and first author instead.
+      const hits = await searchOpenLibrary({ title: book.title, author: book.authors[0], limit: 1 }).catch(() => [])
+      const hit = hits[0]
+      if (hit && sameTitle(hit.title, book.title)) {
+        workKey = hit.openLibraryKey
+        coverUrl = coverUrl ?? hit.coverUrl
+        year = year ?? hit.year
+        language = language ?? hit.language
+        if (subjects.length === 0) subjects = hit.subjects
+        openLibraryKey = openLibraryKey ?? hit.openLibraryKey
+      }
+    }
     if (workKey) {
       const work = await fetchOpenLibraryWork(workKey)
       description = description ?? work.description
@@ -76,7 +90,10 @@ export async function enrichBook(db: Database, bookId: string): Promise<void> {
     const google = await lookupGoogleBooks(
       { isbn: book.isbn13 ?? book.isbn10, title: book.title, authors: book.authors },
       process.env.GOOGLE_BOOKS_API_KEY || undefined,
-    ).catch(() => null)
+    ).catch((error: unknown) => {
+      console.error(`Google Books lookup for ${bookId} failed: ${error instanceof Error ? error.message : error}`)
+      return null
+    })
     if (google) {
       if (google.description && google.description.length > (description?.length ?? 0)) {
         description = google.description
@@ -112,7 +129,7 @@ export async function enrichBook(db: Database, bookId: string): Promise<void> {
     })
     .where(eq(books.id, bookId))
 
-  if (thin || !description) return
+  if (thin || !description) return 'skipped'
 
   const tags = await generateSharedTags({
     title: book.title,
@@ -179,4 +196,10 @@ export async function enrichBook(db: Database, bookId: string): Promise<void> {
     }))
     if (privateTags.length > 0) await db.insert(bookTags).values(privateTags)
   }
+  return 'tagged'
+}
+
+function sameTitle(found: string, wanted: string): boolean {
+  const fold = (value: string) => value.toLowerCase().split(':')[0]!.replace(/[^a-z0-9]+/g, ' ').trim()
+  return fold(found) === fold(wanted)
 }
