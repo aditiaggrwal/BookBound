@@ -19,10 +19,20 @@ const vector256 = customType<{ data: number[]; driverData: string }>({
 export const users = pgTable('users', {
   id: text('id').primaryKey(),
   email: text('email'),
+  passwordHash: text('password_hash'),
   sessionToken: text('session_token').notNull().unique(),
   settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
   dataDeletedAt: timestamp('data_deleted_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const sessions = pgTable('sessions', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  tokenHash: text('token_hash').notNull().unique(),
+  userAgent: text('user_agent'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
 export const books = pgTable('books', {
@@ -68,6 +78,7 @@ export const userBooks = pgTable('user_books', {
   bookId: text('book_id').notNull(),
   shelf: text('shelf').notNull(),
   rating: real('rating'),
+  dateStarted: text('date_started'),
   dateRead: text('date_read'),
   dateAdded: text('date_added'),
   source: text('source').notNull(),
@@ -170,6 +181,7 @@ export const atlases = pgTable('atlases', {
 
 export const schema = {
   users,
+  sessions,
   books,
   bookTags,
   bookEmbeddings,

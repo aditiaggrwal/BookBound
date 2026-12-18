@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { api } from '../lib/api'
+import { localToday } from '../lib/dates'
 
 const NAV = [
   { to: '/map', label: 'Map', icon: <MapIcon /> },
@@ -104,10 +105,26 @@ type ReadingBook = { userBookId: string; bookId: string; title: string; authors:
 function ReadingButton() {
   const [open, setOpen] = useState(false)
   const [books, setBooks] = useState<ReadingBook[] | null>(null)
+  const [done, setDone] = useState<string | null>(null)
   const ref = useOutsideClose<HTMLDivElement>(open, () => setOpen(false))
 
+  async function finish(book: ReadingBook) {
+    try {
+      await api(`/api/library/${book.userBookId}`, { method: 'PATCH', body: JSON.stringify({ shelf: 'read', dateRead: localToday() }) })
+      setBooks((current) => current?.filter((item) => item.userBookId !== book.userBookId) ?? null)
+      setDone(book.title)
+    } catch {
+      setDone(null)
+    }
+  }
+
   useEffect(() => {
-    if (!open || books) return
+    if (!open) {
+      setBooks(null)
+      setDone(null)
+      return
+    }
+    if (books) return
     void api<{ books: ReadingBook[] }>('/api/library?shelf=reading&limit=5')
       .then((body) => setBooks(body.books))
       .catch(() => setBooks([]))
@@ -129,13 +146,28 @@ function ReadingButton() {
           <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">Currently reading</p>
           {books === null ? <div className="skeleton mt-3 h-16" /> : null}
           {books?.length === 0 ? <p className="mt-2 text-sm text-muted">Nothing on your currently-reading shelf.</p> : null}
+          {done ? (
+            <p className="mt-2 text-sm text-muted">
+              {done} moved to Read.{' '}
+              <Link to="/library?shelf=read" className="text-amber" onClick={() => setOpen(false)}>
+                Rate it
+              </Link>
+            </p>
+          ) : null}
           <ul className="mt-3 space-y-3">
             {books?.map((book) => (
               <li key={book.userBookId} className="flex gap-3">
                 <Cover url={book.coverUrl} title={book.title} />
-                <div>
+                <div className="min-w-0">
                   <p className="font-serif leading-tight text-white">{book.title}</p>
                   <p className="text-sm text-muted">{book.authors.join(', ')}</p>
+                  <button
+                    type="button"
+                    onClick={() => void finish(book)}
+                    className="mt-1 text-sm text-amber"
+                  >
+                    Finished it
+                  </button>
                 </div>
               </li>
             ))}
@@ -148,7 +180,15 @@ function ReadingButton() {
 
 function AvatarMenu() {
   const [open, setOpen] = useState(false)
+  const [account, setAccount] = useState<{ signedIn: boolean; email: string | null } | null>(null)
   const ref = useOutsideClose<HTMLDivElement>(open, () => setOpen(false))
+
+  useEffect(() => {
+    if (!open) return
+    void api<{ signedIn: boolean; email: string | null }>('/api/account')
+      .then(setAccount)
+      .catch(() => setAccount(null))
+  }, [open])
   const item = 'block rounded-xl px-3 py-2 text-sm text-cream no-underline hover:bg-white/5'
   return (
     <div ref={ref} className="relative">
@@ -165,16 +205,32 @@ function AvatarMenu() {
         <Chevron />
       </button>
       {open ? (
-        <div className="absolute right-0 top-14 z-50 w-52 rounded-2xl border border-line bg-raised p-2 shadow-[0_16px_40px_rgba(0,0,0,0.45)]" onClick={() => setOpen(false)}>
-          <Link to="/profile" className={item}>
-            Profile
-          </Link>
-          <Link to="/import" className={item}>
-            Import a newer export
+        <div className="absolute right-0 top-14 z-50 w-60 rounded-2xl border border-line bg-raised p-2 shadow-[0_16px_40px_rgba(0,0,0,0.45)]" onClick={() => setOpen(false)}>
+          {account ? (
+            <p className="truncate px-3 pb-2 pt-1 text-xs text-muted">{account.signedIn ? account.email : 'Not saved to an account'}</p>
+          ) : null}
+          {account && !account.signedIn ? (
+            <Link to="/profile" className={`${item} text-amber`}>
+              Save your library
+            </Link>
+          ) : null}
+          <Link to="/add" className={item}>
+            Add a book
           </Link>
           <Link to="/library" className={item}>
             Your library
           </Link>
+          <Link to="/profile" className={item}>
+            Profile and export
+          </Link>
+          <Link to="/import" className={item}>
+            Import a newer export
+          </Link>
+          {account && !account.signedIn ? (
+            <Link to="/signin" className={item}>
+              Sign in
+            </Link>
+          ) : null}
         </div>
       ) : null}
     </div>

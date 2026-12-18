@@ -6,7 +6,9 @@ import { ImportPage } from './pages/Import'
 import { LandingPage } from './pages/Landing'
 import { LibraryPage } from './pages/Library'
 import { MapPage } from './pages/Map'
-import { ProfilePage, QuestsPage } from './pages/Soon'
+import { QuestsPage } from './pages/Soon'
+import { ProfilePage } from './pages/Account'
+import { AddBookPage } from './pages/AddBook'
 import { ReviewPage } from './pages/Review'
 import { TagReviewPage } from './pages/TagReview'
 
@@ -24,6 +26,8 @@ export function App() {
           <Route path="/tbr" element={<LibraryPage key="tbr" shelf="to-read" />} />
           <Route path="/quests" element={<QuestsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/signin" element={<ProfilePage key="signin" mode="signin" />} />
+          <Route path="/add" element={<AddBookPage />} />
           <Route path="/bridge" element={<BridgePage />} />
           <Route path="/bridge/:id" element={<BridgePage />} />
           <Route path="/review/tags" element={<TagReviewPage />} />

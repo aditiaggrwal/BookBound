@@ -73,3 +73,5 @@ export {
   updateAtlas,
 } from './lands'
 export type { AtlasPlan, Biome, Border, Cluster, LandBook, LandTag, PlannedLand, Slot, StoredLand } from './lands'
+export { datesProblem, EXPORT_COLUMNS, isDay, isRating, isShelf, libraryCsv, parseLibraryPatch, SHELF_LABEL } from './library'
+export type { ExportBook, LibraryPatch, PatchResult } from './library'

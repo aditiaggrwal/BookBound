@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
-import type { BatchSummary, TagAxis } from '@bookbound/shared'
+import { isShelf, SHELF_LABEL, SHELVES, type BatchSummary, type Shelf, type TagAxis } from '@bookbound/shared'
+import { StarRating } from '../components/StarRating'
 import { Button, Card, Cover, Notice, SkeletonRows } from '../components/ui'
 import { api, ApiError } from '../lib/api'
+import { localToday } from '../lib/dates'
 
 type LibraryBook = {
   userBookId: string
@@ -10,23 +12,31 @@ type LibraryBook = {
   title: string
   authors: string[]
   coverUrl: string | null
-  shelf: string
+  shelf: Shelf
   rating: number | null
+  dateStarted: string | null
+  dateRead: string | null
+  dateAdded: string | null
   source: string
   enrichment: 'thin' | 'tagging' | 'failed' | 'ready'
   tags: Record<TagAxis, string[]>
 }
 
-const shelfLabel: Record<string, string> = {
-  read: 'Read',
-  'to-read': 'To read',
-  reading: 'Reading',
-  'did-not-finish': 'Did not finish',
-}
+type Change = { shelf?: Shelf; rating?: number | null; dateStarted?: string | null; dateRead?: string | null }
 
-export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
-  const [params] = useSearchParams()
+const FILTERS: { value: Shelf | null; label: string }[] = [
+  { value: null, label: 'All' },
+  { value: 'reading', label: 'Reading' },
+  { value: 'read', label: 'Read' },
+  { value: 'to-read', label: 'To read' },
+  { value: 'did-not-finish', label: 'Did not finish' },
+]
+
+export function LibraryPage({ shelf: fixedShelf }: { shelf?: 'to-read' } = {}) {
+  const [params, setParams] = useSearchParams()
   const query = params.get('q')?.trim() ?? ''
+  const shelfParam = params.get('shelf')
+  const shelf: Shelf | undefined = fixedShelf ?? (isShelf(shelfParam) ? shelfParam : undefined)
   const location = useLocation()
   const note = (location.state as { note?: string } | null)?.note
   const batchId = params.get('batch')
@@ -36,6 +46,13 @@ export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
   const [summary, setSummary] = useState<BatchSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [offset, setOffset] = useState(0)
+  const [guest, setGuest] = useState(false)
+
+  useEffect(() => {
+    void api<{ signedIn: boolean }>('/api/account')
+      .then((account) => setGuest(!account.signedIn))
+      .catch(() => setGuest(false))
+  }, [])
 
   async function load(nextOffset: number, replace: boolean) {
     const [page, librarySummary, batch] = await Promise.all([
@@ -65,13 +82,28 @@ export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
     return () => window.clearInterval(timer)
   }, [tagging, batchId])
 
-  async function changeRating(book: LibraryBook, rating: number | null) {
+  async function change(book: LibraryBook, patch: Change) {
+    setError(null)
+    const before = books
+    // Show the change at once, and put it back if the server refuses it.
+    setBooks((current) => current?.map((item) => (item.userBookId === book.userBookId ? { ...item, ...patch } : item)) ?? null)
+    try {
+      await api(`/api/library/${book.userBookId}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    } catch (caught) {
+      setBooks(before)
+      setError(caught instanceof ApiError ? caught.message : 'That change was not saved.')
+    }
+  }
+
+  async function remove(book: LibraryBook) {
     setError(null)
     try {
-      await api(`/api/library/${book.userBookId}`, { method: 'PATCH', body: JSON.stringify({ rating }) })
-      setBooks((current) => current?.map((item) => (item.userBookId === book.userBookId ? { ...item, rating } : item)) ?? null)
+      await api(`/api/library/${book.userBookId}`, { method: 'DELETE' })
+      setBooks((current) => current?.filter((item) => item.userBookId !== book.userBookId) ?? null)
+      setTotal((count) => Math.max(0, count - 1))
+      setOffset((count) => Math.max(0, count - 1))
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'The rating was not saved.')
+      setError(caught instanceof ApiError ? caught.message : 'That book was not removed.')
     }
   }
 
@@ -87,14 +119,58 @@ export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
 
   return (
     <div>
-      <h1 className="font-serif text-4xl">{query ? `Books matching “${query}”` : shelf === 'to-read' ? 'In the mist' : 'Your library'}</h1>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <h1 className="font-serif text-4xl">{query ? `Books matching “${query}”` : fixedShelf === 'to-read' ? 'In the mist' : 'Your library'}</h1>
+        <Link
+          to={query ? `/add?q=${encodeURIComponent(query)}` : '/add'}
+          className="inline-flex min-h-11 items-center rounded-full bg-amber px-5 text-sm font-medium text-ink no-underline hover:bg-amber-deep"
+        >
+          Add a book
+        </Link>
+      </div>
       <p className="mt-3 max-w-2xl text-muted">
         {query
           ? `${total === 1 ? '1 book' : `${total} books`} in your library by title or author.`
-          : shelf === 'to-read'
+          : fixedShelf === 'to-read'
             ? 'Every book you have not read yet. Each one is somewhere to explore, not a debt.'
-            : 'Gemini reads each description and writes the tags. This list is your library so far.'}
+            : 'Move books between shelves, rate them in half stars, and note when you started and finished.'}
       </p>
+      {query ? (
+        <p className="mt-2 text-sm">
+          <Link to={`/add?q=${encodeURIComponent(query)}`} className="text-amber">
+            Not here? Search every book for “{query}”
+          </Link>
+        </p>
+      ) : null}
+      {!fixedShelf && !query ? (
+        <nav aria-label="Shelves" className="mt-5 flex flex-wrap gap-2">
+          {FILTERS.map((filter) => {
+            const active = (shelf ?? null) === filter.value
+            return (
+              <button
+                key={filter.label}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setParams(filter.value ? { shelf: filter.value } : {})}
+                className={`min-h-10 rounded-full border px-4 text-sm ${active ? 'border-amber bg-amber/15 text-cream' : 'border-line text-muted hover:text-cream'}`}
+              >
+                {filter.label}
+              </button>
+            )
+          })}
+        </nav>
+      ) : null}
+      {guest && total > 0 && !query ? (
+        <div className="mt-4">
+          <Notice>
+            This library lives only in this browser, so clearing cookies would lose it.{' '}
+            <Link to="/profile" className="text-amber">
+              Save it to an account
+            </Link>{' '}
+            to open it anywhere.
+          </Notice>
+        </div>
+      ) : null}
       {books && books.length > 0 && ratedCount < 15 ? (
         <p className="mt-4 font-serif text-lg italic text-amber">Early library: it grows as you read.</p>
       ) : null}
@@ -112,7 +188,13 @@ export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
       {books === null ? <div className="mt-6"><SkeletonRows /></div> : null}
       {books && books.length === 0 && (query || shelf) ? (
         <Card className="mt-6">
-          <p>{query ? 'Nothing in your library matches that.' : 'Nothing in the mist yet. Find a bridge to add one.'}</p>
+          <p>
+            {query
+              ? 'Nothing in your library matches that.'
+              : fixedShelf === 'to-read'
+                ? 'Nothing in the mist yet. Find a bridge, or add a book you want to read.'
+                : `Nothing on your ${SHELF_LABEL[shelf!].toLowerCase()} shelf yet.`}
+          </p>
         </Card>
       ) : null}
       {books && books.length === 0 && !query && !shelf ? (
@@ -137,22 +219,7 @@ export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
                 <div className="min-w-0 flex-1">
                   <h2 className="font-serif text-2xl">{book.title}</h2>
                   <p className="text-sm text-muted">{book.authors.join(', ')}</p>
-                  <p className="mt-1 text-sm text-muted">{shelfLabel[book.shelf] ?? book.shelf}</p>
-                  <label className="mt-3 flex items-center gap-2 text-sm text-muted">
-                    Your rating
-                    <select
-                      value={book.rating ?? ''}
-                      onChange={(event) => void changeRating(book, event.target.value ? Number(event.target.value) : null)}
-                      className="min-h-10 rounded-full border border-line bg-raised px-3 text-cream"
-                    >
-                      <option value="">Unrated</option>
-                      {[5, 4, 3, 2, 1].map((value) => (
-                        <option key={value} value={value}>
-                          {value}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <ShelfControls book={book} onChange={(patch) => void change(book, patch)} onRemove={() => void remove(book)} />
                   <TagLine book={book} onRetry={() => void retry(book)} />
                   {book.shelf === 'read' && (book.rating ?? 0) >= 4 && book.enrichment === 'ready' ? (
                     <Link to={`/bridge?anchor=${book.bookId}`} className="mt-3 inline-block text-sm text-amber">
@@ -172,6 +239,88 @@ export function LibraryPage({ shelf }: { shelf?: 'to-read' } = {}) {
           </Button>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function ShelfControls({ book, onChange, onRemove }: { book: LibraryBook; onChange: (patch: Change) => void; onRemove: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const field = 'min-h-10 rounded-full border border-line bg-raised px-3 text-sm text-cream'
+
+  function move(shelf: Shelf) {
+    const patch: Change = { shelf }
+    const today = localToday()
+    // Starting or finishing a book today is the usual case, so the date fills itself in; it can be changed after.
+    if (shelf === 'reading' && !book.dateStarted) patch.dateStarted = today
+    if (shelf === 'read' && !book.dateRead) patch.dateRead = today
+    onChange(patch)
+  }
+
+  const rated = book.shelf === 'read' || book.shelf === 'did-not-finish'
+  const started = book.shelf !== 'to-read' || Boolean(book.dateStarted)
+  const finished = book.shelf === 'read'
+  return (
+    <div className="mt-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <label className="flex items-center gap-2 text-sm text-muted">
+          Shelf
+          <select value={book.shelf} onChange={(event) => move(event.target.value as Shelf)} className={field}>
+            {SHELVES.map((value) => (
+              <option key={value} value={value}>
+                {SHELF_LABEL[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {rated || book.rating !== null ? (
+          <StarRating value={book.rating} label={`Your rating for ${book.title}`} onChange={(rating) => onChange({ rating })} />
+        ) : null}
+      </div>
+      {started || finished ? (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          {started ? (
+            <label className="flex items-center gap-2 text-sm text-muted">
+              Started
+              <input
+                type="date"
+                value={book.dateStarted ?? ''}
+                max={book.dateRead ?? undefined}
+                onChange={(event) => onChange({ dateStarted: event.target.value || null })}
+                className={field}
+              />
+            </label>
+          ) : null}
+          {finished ? (
+            <label className="flex items-center gap-2 text-sm text-muted">
+              Finished
+              <input
+                type="date"
+                value={book.dateRead ?? ''}
+                min={book.dateStarted ?? undefined}
+                onChange={(event) => onChange({ dateRead: event.target.value || null })}
+                className={field}
+              />
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex items-center gap-3 text-sm">
+        {confirming ? (
+          <>
+            <span className="text-muted">Take this book off your shelves?</span>
+            <button type="button" onClick={onRemove} className="text-amber underline">
+              Remove
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} className="text-muted">
+              Keep it
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => setConfirming(true)} className="text-muted hover:text-cream">
+            Remove from library
+          </button>
+        )}
+      </div>
     </div>
   )
 }
