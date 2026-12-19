@@ -89,6 +89,9 @@ export async function listLibrary(
           coverUrl: book.coverUrl,
           shelf: entry.shelf,
           rating: entry.rating,
+          dateStarted: entry.dateStarted,
+          dateRead: entry.dateRead,
+          dateAdded: entry.dateAdded,
           source: entry.source,
           enrichment,
           tags: grouped,
@@ -96,16 +99,6 @@ export async function listLibrary(
       ]
     }),
   }
-}
-
-export async function setRating(db: Database, userId: string, userBookId: string, rating: number | null) {
-  const found = await db
-    .select()
-    .from(userBooks)
-    .where(and(eq(userBooks.id, userBookId), eq(userBooks.userId, userId)))
-    .limit(1)
-  if (!found[0]) throw new HttpError('That book is not in your library.', 404)
-  await db.update(userBooks).set({ rating, ratingChangedInApp: true }).where(eq(userBooks.id, userBookId))
 }
 
 export async function retryTagging(db: Database, userId: string, bookId: string) {

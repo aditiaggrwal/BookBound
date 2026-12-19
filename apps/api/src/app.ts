@@ -13,10 +13,13 @@ import {
 } from './import/service'
 import type { ReviewAction } from './import/match'
 import { getUser } from './session'
+import { changePassword, readAccount, signIn, signOut, signUp } from './account/service'
+import { addLibraryBook, exportLibrary, removeLibraryBook, updateLibraryBook } from './library/service'
+import { libraryCsv } from '@bookbound/shared'
 import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
 import { bridgeAnchors, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, removeBridge, saveBridge, waitingBridge } from './bridges/service'
-import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet, setRating } from './review/service'
+import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet } from './review/service'
 
 export function createApp(state: { db: Database | null }) {
   const app = new Hono()
@@ -38,6 +41,14 @@ export function createApp(state: { db: Database | null }) {
   app.use('/api/*', async (c, next) => {
     if (c.req.path === '/api/health') return next()
     if (!state.db) return c.json({ message: 'BookBound is still connecting to its database.' }, 503)
+    await next()
+  })
+
+  // Requests that change something must come from BookBound's own pages, not from a form on another site.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.req.header('sec-fetch-site') === 'cross-site') {
+      return c.json({ message: 'That request came from another site.' }, 403)
+    }
     await next()
   })
 
@@ -130,13 +141,45 @@ export function createApp(state: { db: Database | null }) {
     return c.json(await addFavorite(db(), user.id, body.candidate, rating))
   })
 
+  app.get('/api/account', async (c) => c.json(await readAccount(c, db())))
+
+  app.post('/api/account/signup', async (c) => c.json(await signUp(c, db(), await c.req.json().catch(() => null))))
+
+  app.post('/api/account/signin', async (c) => c.json(await signIn(c, db(), await c.req.json().catch(() => null))))
+
+  app.post('/api/account/signout', async (c) => c.json(await signOut(c, db())))
+
+  app.post('/api/account/password', async (c) => c.json(await changePassword(c, db(), await c.req.json().catch(() => null))))
+
+  app.get('/api/library/export', async (c) => {
+    const user = await getUser(c, db())
+    limit(`export:${user.id}`, 30, 60 * 60 * 1000)
+    const rows = await exportLibrary(db(), user.id)
+    const day = new Date().toISOString().slice(0, 10)
+    if (c.req.query('format') === 'json') {
+      c.header('content-disposition', `attachment; filename="bookbound-library-${day}.json"`)
+      return c.json({ exportedAt: new Date().toISOString(), books: rows })
+    }
+    c.header('content-type', 'text/csv; charset=utf-8')
+    c.header('content-disposition', `attachment; filename="bookbound-library-${day}.csv"`)
+    return c.body(libraryCsv(rows))
+  })
+
+  app.post('/api/library/books', async (c) => {
+    const user = await getUser(c, db())
+    limit(`add:${user.id}`, 120, 60 * 60 * 1000)
+    return c.json(await addLibraryBook(db(), user.id, await c.req.json().catch(() => null)))
+  })
+
   app.patch('/api/library/:userBookId', async (c) => {
     const user = await getUser(c, db())
     const body = await c.req.json().catch(() => null)
-    const rating = body && typeof body === 'object' && 'rating' in body ? body.rating : undefined
-    if (rating !== null && typeof rating !== 'number') throw new HttpError('Choose a rating from 1 to 5, or clear it.', 400)
-    if (typeof rating === 'number' && (rating < 0.5 || rating > 5)) throw new HttpError('Choose a rating from 1 to 5.', 400)
-    await setRating(db(), user.id, c.req.param('userBookId'), rating ?? null)
+    return c.json(await updateLibraryBook(db(), user.id, c.req.param('userBookId'), body))
+  })
+
+  app.delete('/api/library/:userBookId', async (c) => {
+    const user = await getUser(c, db())
+    await removeLibraryBook(db(), user.id, c.req.param('userBookId'))
     return c.json({ ok: true })
   })
 
