@@ -8,7 +8,6 @@ const NAV = [
   { to: '/bridge', label: 'Bridges', icon: <BridgeNavIcon /> },
   { to: '/library', label: 'Library', icon: <LibraryIcon /> },
   { to: '/tbr', label: 'TBR', icon: <BookmarkIcon /> },
-  { to: '/profile', label: 'Profile', icon: <ProfileIcon /> },
 ]
 
 export function Shell() {

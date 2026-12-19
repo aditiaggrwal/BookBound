@@ -1,6 +1,6 @@
 import { serve } from '@hono/node-server'
 import { sql } from 'drizzle-orm'
-import { createDb } from '@bookbound/db'
+import { applySchema, createDb } from '@bookbound/db'
 import { loadEnv } from '@bookbound/shared/env'
 import { createApp } from './app'
 import type { Database } from '@bookbound/db'
@@ -18,8 +18,10 @@ serve({ fetch: app.fetch, port }, () => {
 async function connect() {
   for (;;) {
     try {
-      const { db } = createDb()
+      const { db, client } = createDb()
       await db.execute(sql`select 1`)
+      // Bring the schema up to date before serving, so pulling a change that adds columns cannot break the app.
+      await applySchema(client)
       state.db = db
       console.log('API connected to Postgres')
       return
