@@ -61,6 +61,7 @@ export {
   distinctiveWords,
   landByWords,
   landWordProfiles,
+  isPlaceholderName,
   joinThreshold,
   LAND_SLOTS,
   layoutGroups,

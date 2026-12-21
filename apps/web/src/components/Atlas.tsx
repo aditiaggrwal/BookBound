@@ -17,6 +17,7 @@ function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): S
     ...lands.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.84 + 0.16 * Math.sqrt(land.count / most), unknown: false })),
     ...unknown.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.8, unknown: true })),
   ]
+  settle(all, ratio)
   const spots: Spots = new Map()
   for (const item of all) {
     const gap = Math.min(
@@ -27,6 +28,74 @@ function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): S
     spots.set(item.id, { x: item.x, y: item.y, size })
   }
   return spots
+}
+
+// The compass rose sits in the bottom-right corner; nothing should be laid over it.
+const ROSE = { x: 95, y: 91, r: 8 }
+// The closest two island centres may sit, in percent of the map's width. Labels are about an island wide,
+// so this keeps one island's name off its neighbour.
+const LAND_GAP = 23
+const UNKNOWN_GAP = 24
+
+type Placed = { id: string; x: number; y: number; unknown: boolean }
+
+// Stored positions come from a fixed set of slots, and Unknown lands are squeezed into whichever slot was free,
+// often hard against a neighbour. Before drawing, each Unknown moves to the most open water near its slot,
+// then every island is eased apart from any it crowds, and away from the compass.
+function settle(items: Placed[], ratio: number) {
+  const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, (a.y - b.y) / ratio)
+  const lands = items.filter((item) => !item.unknown)
+  const fog = items.filter((item) => item.unknown)
+  const placed: Array<{ x: number; y: number }> = lands.map((land) => ({ x: land.x, y: land.y }))
+  for (const item of fog) {
+    // The nearest spot with room for it; failing that, the roomiest.
+    let best = { x: item.x, y: item.y, roomy: false, score: -Infinity }
+    for (let x = 10; x <= 90; x += 2) {
+      for (let y = 12; y <= 88; y += 2) {
+        const clearance = Math.min(gap({ x, y }, ROSE) - ROSE.r + LAND_GAP / 2, ...placed.map((other) => gap({ x, y }, other)))
+        const roomy = clearance >= UNKNOWN_GAP
+        const score = roomy ? -gap({ x, y }, item) : clearance
+        if ((roomy && !best.roomy) || (roomy === best.roomy && score > best.score)) best = { x, y, roomy, score }
+      }
+    }
+    item.x = best.x
+    item.y = best.y
+    placed.push(best)
+  }
+  for (let round = 0; round < 40; round += 1) {
+    let moved = false
+    for (let a = 0; a < items.length; a += 1) {
+      for (let b = a + 1; b < items.length; b += 1) {
+        const one = items[a]!
+        const two = items[b]!
+        const want = one.unknown || two.unknown ? UNKNOWN_GAP : LAND_GAP
+        const dx = two.x - one.x
+        const dy = (two.y - one.y) / ratio
+        const now = Math.hypot(dx, dy) || 0.01
+        if (now >= want) continue
+        const push = (want - now) / 2
+        one.x -= (dx / now) * push
+        one.y -= (dy / now) * push * ratio
+        two.x += (dx / now) * push
+        two.y += (dy / now) * push * ratio
+        moved = true
+      }
+      const item = items[a]!
+      const fromRose = gap(item, ROSE)
+      const clear = ROSE.r + LAND_GAP * 0.62
+      if (fromRose < clear) {
+        const push = clear - fromRose
+        item.x -= ((ROSE.x - item.x) / fromRose) * push
+        item.y -= ((ROSE.y - item.y) / ratio / fromRose) * push * ratio
+        moved = true
+      }
+    }
+    for (const item of items) {
+      item.x = clamp(item.x, 9, 91)
+      item.y = clamp(item.y, 11, 89)
+    }
+    if (!moved) break
+  }
 }
 
 const EMPHASIS_RANK = { dim: 0, near: 1, hot: 2 } as const
@@ -394,12 +463,12 @@ function Island({
         <span
           aria-hidden="true"
           style={{ top: `${labelAt * 100}%` }}
-          className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-0.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-center backdrop-blur-md transition ${
-            selected ? 'border-[#e9c48c]/80 bg-[#0e1726]/90 shadow-[0_0_18px_rgba(233,196,140,0.35)]' : 'border-[#c9d2dc]/30 bg-[#0e1726]/75 group-hover:border-[#c9d2dc]/60'
+          className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-[3px] whitespace-nowrap rounded-[10px] border px-2.5 py-1 text-center shadow-[0_4px_16px_rgba(4,8,16,0.45)] backdrop-blur-sm transition duration-200 ${
+            selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/85 shadow-[0_0_18px_rgba(233,196,140,0.3)]' : 'border-[#c9d2dc]/15 bg-[#0e1726]/60 group-hover:border-[#c9d2dc]/40 group-hover:bg-[#0e1726]/75'
           }`}
         >
-          <span className="font-serif text-[14px] leading-tight text-[#f4f7fb] xl:text-[16px]">{name}</span>
-          <span className="flex items-center gap-1.5 text-[11px] leading-none text-[#c9d2dc] xl:text-[12px]">
+          <span className="font-serif text-[13px] leading-tight text-[#f4f7fb] xl:text-[15px]">{name}</span>
+          <span className="flex items-center gap-1 text-[10.5px] leading-none text-[#c9d2dc]/90 xl:text-[11.5px]">
             <OpenBook />
             {count} read{unread > 0 ? <span className="text-[#93a3b5]">· {unread} to read</span> : null}
           </span>
@@ -534,7 +603,7 @@ function Rose() {
   const points = 'M60 8 66 54 60 60 54 54Z M60 112 54 66 60 60 66 66Z M8 60 54 54 60 60 54 66Z M112 60 66 66 60 60 66 54Z'
   const shade = 'M60 8 60 60 54 54Z M60 112 60 60 66 66Z M8 60 60 60 54 66Z M112 60 60 60 66 54Z'
   return (
-    <svg viewBox="0 0 120 120" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] right-[3%] z-20 h-14 w-14 sm:h-24 sm:w-24 opacity-90 xl:h-32 xl:w-32">
+    <svg viewBox="0 0 120 120" aria-hidden="true" className="pointer-events-none absolute bottom-[3%] right-[3%] z-20 h-14 w-14 opacity-80 sm:h-20 sm:w-20 xl:h-24 xl:w-24">
       <circle cx="60" cy="60" r="34" fill="none" stroke="#c99a5b" strokeOpacity="0.8" strokeWidth="1" />
       <circle cx="60" cy="60" r="29" fill="none" stroke="#c99a5b" strokeOpacity="0.45" strokeWidth="0.8" strokeDasharray="1 2.4" />
       <path d={points} fill="#e2b06a" fillOpacity="0.85" transform="rotate(45 60 60) scale(0.62) translate(36.8 36.8)" />
@@ -553,7 +622,7 @@ function Rose() {
 
 function OpenBook() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+    <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
       <path d="M12 6.5C10 5 7 4.5 3.5 5v13c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5Z" />
       <path d="M12 6.5v13" />
     </svg>
