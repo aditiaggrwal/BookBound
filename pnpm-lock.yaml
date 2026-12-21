@@ -16,6 +16,9 @@ importers:
       '@bookbound/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@bookbound/worker':
+        specifier: workspace:*
+        version: link:../worker
       '@hono/node-server':
         specifier: ^2.1.5
         version: 2.1.5(hono@4.13.13)
