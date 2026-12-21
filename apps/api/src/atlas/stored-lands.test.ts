@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { borderLinks, buildAtlas, centroidOf, clusterBooks, landByWords, landWordProfiles, nameGroups, updateAtlas, type LandBook, type PlannedLand, type StoredLand } from '@bookbound/shared'
+import { borderLinks, buildAtlas, centroidOf, clusterBooks, isPlaceholderName, landByWords, landWordProfiles, nameGroups, updateAtlas, type LandBook, type PlannedLand, type StoredLand } from '@bookbound/shared'
 
 const DIM = 32
 
@@ -74,6 +74,13 @@ describe('nameGroups', () => {
     const [named] = nameGroups([odd], [...library, ...odd])
     expect(named?.name).toBe('Bureaucratic & Clockwork')
   })
+
+  it('names a land with no mood words after its island, never "Land 9"', () => {
+    const quiet = group('quiet', 24, 4, []).map((book) => ({ ...book, tags: [] }))
+    const [named] = nameGroups([quiet], [...library, ...quiet])
+    expect(named?.name).toBeTruthy()
+    expect(isPlaceholderName(named!.name)).toBe(false)
+  })
 })
 
 describe('buildAtlas', () => {
@@ -129,6 +136,14 @@ describe('updateAtlas', () => {
     const remaining = library.filter((book) => !book.id.startsWith('dread') || Number(book.id.split('-')[1]) < 3)
     const plan = updateAtlas(renamed, remaining)
     expect(plan.lands.find((land) => land.bookIds.includes('dread-0'))?.name).toBe('My Haunts')
+  })
+
+  it('renames a land that still has a placeholder name, unless the reader named it', () => {
+    const placeholder = first.map((land) => (land.bookIds.includes('wilds-0') ? { ...land, name: 'Land 9' } : land))
+    const renamed = updateAtlas(placeholder, library).lands.find((land) => land.bookIds.includes('wilds-0'))!
+    expect(isPlaceholderName(renamed.name)).toBe(false)
+    const chosen = placeholder.map((land) => (land.name === 'Land 9' ? { ...land, nameOverridden: true } : land))
+    expect(updateAtlas(chosen, library).lands.find((land) => land.bookIds.includes('wilds-0'))?.name).toBe('Land 9')
   })
 
   it('drops books that left the library', () => {

@@ -267,7 +267,29 @@ function titleCase(word: string): string {
   return word.charAt(0).toUpperCase() + word.slice(1)
 }
 
-export function generatedName(words: Map<string, number>, taken: Set<string>): string {
+// A place name for each island picture, for a land whose books have no mood words to name it by yet.
+const SHORE_NAMES: Record<Biome, string> = {
+  romance: 'Rose Harbour',
+  wonder: 'Starlit Isle',
+  isolation: 'The Far Reach',
+  longing: 'Lantern Point',
+  home: 'Hearthside',
+  mystery: 'Hollow Cove',
+  dread: 'Shadowfen',
+  history: 'Old Stones',
+  summer: 'Sunward Isle',
+}
+
+const SPARE_NAMES = ['Quiet Harbour', 'Driftwood Isle', 'Morning Shore', 'The Long Bay', 'Lamplight Isle', 'Saltmarsh', 'Windward Isle']
+
+const PLACEHOLDER_NAME = /^Land \d+$/
+
+// "Land 9" and the like: what older maps called a land they could not name.
+export function isPlaceholderName(name: string): boolean {
+  return PLACEHOLDER_NAME.test(name)
+}
+
+export function generatedName(words: Map<string, number>, taken: Set<string>, biome?: Biome): string {
   const ranked = [...words.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([word]) => word)
   for (let first = 0; first < ranked.length; first += 1) {
     for (let second = first + 1; second < ranked.length; second += 1) {
@@ -276,7 +298,16 @@ export function generatedName(words: Map<string, number>, taken: Set<string>): s
     }
   }
   const single = ranked.find((word) => !taken.has(titleCase(word)))
-  return single ? titleCase(single) : `Land ${taken.size + 1}`
+  if (single) return titleCase(single)
+  // No words to go on: a written name that suits the island's picture, then its place name, then any free one.
+  const suited = biome ? NAMES.find((entry) => entry.biomes[0] === biome && !taken.has(entry.name)) : undefined
+  if (suited) return suited.name
+  if (biome && !taken.has(SHORE_NAMES[biome])) return SHORE_NAMES[biome]
+  const spare = [...Object.values(SHORE_NAMES), ...SPARE_NAMES].find((name) => !taken.has(name))
+  if (spare) return spare
+  let index = 2
+  while (taken.has(`Isle ${index}`)) index += 1
+  return `Isle ${index}`
 }
 
 export type NamedGroup = { name: string; biome: Biome }
@@ -319,7 +350,7 @@ export function nameGroups(
       biome = ranked.find((candidate) => !takenBiomes.has(candidate)) ?? BIOMES.find((candidate) => !takenBiomes.has(candidate)) ?? BIOMES[group % BIOMES.length]!
     }
     takenBiomes.add(biome)
-    const name = entry?.name ?? generatedName(words[group]!, takenNames)
+    const name = entry?.name ?? generatedName(words[group]!, takenNames, biome)
     takenNames.add(name)
     out[group] = { name, biome }
   }
@@ -630,10 +661,11 @@ export function updateAtlas(stored: StoredLand[], books: LandBook[]): AtlasPlan 
     }
   }
 
-  // Lands whose books have changed a lot get a fresh name and picture, unless the reader named them.
+  // Lands whose books have changed a lot, or that never had a real name, get a fresh name and picture,
+  // unless the reader named them.
   const stale = lands
     .map((land, index) => ({ land, index }))
-    .filter(({ land }) => land.id && !land.nameOverridden && drift(land.bookIds, land.namedBookIds) > RENAME_DRIFT)
+    .filter(({ land }) => land.id && !land.nameOverridden && (drift(land.bookIds, land.namedBookIds) > RENAME_DRIFT || isPlaceholderName(land.name)))
   if (stale.length > 0) {
     const keep = lands.filter((land) => !stale.some((item) => item.land === land)).map((land) => ({ name: land.name, biome: land.biome }))
     const names = nameGroups(
