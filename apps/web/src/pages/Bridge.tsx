@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import type { BridgeConnection, BridgeView } from '@bookbound/shared'
+import type { BridgeConnection, BridgeSource, BridgeView } from '@bookbound/shared'
 import { Button, Card, Cover, Notice, SkeletonRows } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 
@@ -35,12 +35,29 @@ export function BridgePage() {
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [historyKey, setHistoryKey] = useState(0)
+  const [source, setSource] = useState<BridgeSource | null>(null)
 
   useEffect(() => {
     void api<{ anchors: Anchor[] }>('/api/bridges/anchors')
       .then((body) => setAnchors(body.anchors))
       .catch(() => setAnchors([]))
+    void api<{ source: BridgeSource }>('/api/bridges/source')
+      .then((body) => setSource(body.source))
+      .catch(() => setSource('discover'))
   }, [])
+
+  async function chooseSource(next: BridgeSource) {
+    if (next === source) return
+    const previous = source
+    setSource(next)
+    try {
+      await api('/api/bridges/source', { method: 'PUT', body: JSON.stringify({ source: next }) })
+      if (bridge) void generate(bridge.anchor.bookId, [])
+    } catch (caught) {
+      setSource(previous)
+      setError(message(caught, 'That choice did not save. Try again.'))
+    }
+  }
 
   async function generate(anchorBookId: string | undefined, nextSkip: string[]) {
     setBusy(true)
@@ -101,10 +118,12 @@ export function BridgePage() {
         onPick={(anchorBookId) => void generate(anchorBookId, [])}
         onSurprise={() => void generate(undefined, [])}
       />
+      {anchors && anchors.length > 0 && source ? <SourcePicker source={source} busy={busy} onChange={(next) => void chooseSource(next)} /> : null}
 
       <div className="mt-6 space-y-4">
         {error ? <Notice tone="error">{error}</Notice> : null}
         {note ? <Notice>{note}</Notice> : null}
+        {busy && source === 'discover' ? <p className="text-sm text-muted">Looking beyond your library. Finding and reading new books can take up to half a minute.</p> : null}
         {busy && !bridge ? <SkeletonRows /> : null}
         {id && !bridge && !error ? <SkeletonRows /> : null}
         {bridge ? (
@@ -172,6 +191,29 @@ function AnchorPicker({
   )
 }
 
+const SOURCE_LABEL: Record<BridgeSource, string> = {
+  discover: 'Books new to me',
+  shelf: 'My to-read shelf',
+}
+
+function SourcePicker({ source, busy, onChange }: { source: BridgeSource; busy: boolean; onChange: (source: BridgeSource) => void }) {
+  return (
+    <fieldset className="mt-4 flex flex-wrap items-center gap-2 text-sm text-muted">
+      <legend className="sr-only">Where bridges lead</legend>
+      <span aria-hidden="true">Lead to</span>
+      {(Object.keys(SOURCE_LABEL) as BridgeSource[]).map((option) => (
+        <label
+          key={option}
+          className={`inline-flex min-h-10 cursor-pointer items-center rounded-full border px-4 ${source === option ? 'border-amber text-cream' : 'border-line hover:border-amber'} ${busy ? 'opacity-60' : ''}`}
+        >
+          <input type="radio" name="bridge-source" value={option} checked={source === option} disabled={busy} onChange={() => onChange(option)} className="sr-only" />
+          {SOURCE_LABEL[option]}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
 function BridgeCard({
   bridge,
   busy,
@@ -195,7 +237,7 @@ function BridgeCard({
         <span className="hidden font-serif text-3xl text-amber sm:block" aria-hidden="true">
           →
         </span>
-        <End label={bridge.target.onShelf ? 'Leads to, from your to-read shelf' : 'Leads to'} end={bridge.target} />
+        <End label={bridge.target.onShelf ? 'Leads to, from your to-read shelf' : 'Leads to, new to you'} end={bridge.target} />
       </div>
 
       <ul className="mt-5 flex flex-wrap gap-2" aria-label="Connections">

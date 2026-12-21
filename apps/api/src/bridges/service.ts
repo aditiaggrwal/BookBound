@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm'
-import { bookEmbeddings, bookTags, books, bridges, userBooks } from '@bookbound/db'
+import { bookEmbeddings, bookTags, books, bridges, userBooks, users } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import {
   commonnessWeight,
@@ -9,16 +9,22 @@ import {
   type PhraseWeight,
   rankCandidates,
   type BridgeBook,
+  type BridgeSource,
   type BridgeStatus,
+  DEFAULT_BRIDGE_SOURCE,
+  isBridgeSource,
   type BridgeVectors,
   type BridgeView,
   type TagAxis,
 } from '@bookbound/shared'
 import { HttpError } from '../http'
 import { explainBridge } from './explain'
+import { discoverBooks } from './discover'
 import { landsOf, nearestLandsFor, syncLands } from '../atlas/lands'
 
 const CATALOG_CANDIDATES = 60
+// Below this many solid matches among known books, a bridge searches Open Library for more.
+const MIN_SOLID_CANDIDATES = 3
 const ANCHOR_MIN_RATING = 4
 // Bridges in these states have done their job; their targets are not offered again.
 const SETTLED: BridgeStatus[] = ['saved', 'crossed', 'dismissed']
@@ -114,6 +120,8 @@ export async function bridgeAnchors(db: Database, userId: string) {
 
 export type GenerateOptions = {
   anchorBookId?: string
+  // Leave out to use the reader's saved choice.
+  source?: BridgeSource
   skip?: string[]
   surprise?: number
   status?: 'waiting' | 'viewed'
@@ -149,34 +157,55 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     .from(bridges)
     .where(and(eq(bridges.userId, userId), inArray(bridges.status, SETTLED)))
   const exclude = new Set([anchor.id, ...(options.skip ?? []), ...settled.map((row) => row.targetBookId)])
-  for (const entry of library) if (entry.shelf !== 'to-read') exclude.add(entry.bookId)
-
-  // Suggestions come from the user's own to-read shelf first; the wider catalog only when that shelf has nothing left.
-  const shelfIds = library.filter((entry) => entry.shelf === 'to-read' && !exclude.has(entry.bookId)).map((entry) => entry.bookId)
   const weight = await phraseWeight(db)
-  const shelfBooks = [...(await loadBooks(db, userId, shelfIds)).values()].filter(ready)
-  let ranked = rankCandidates(anchor, shelfBooks, { surprise, exclude, weight })
-  let fromShelf = true
-  if (shelfBooks.length === 0) {
-    fromShelf = false
+  const source = options.source ?? (await bridgeSource(db, userId))
+
+  const fromShelf = () => {
+    const shelfExclude = new Set(exclude)
+    for (const entry of library) if (entry.shelf !== 'to-read') shelfExclude.add(entry.bookId)
+    const shelfIds = library.filter((entry) => entry.shelf === 'to-read' && !shelfExclude.has(entry.bookId)).map((entry) => entry.bookId)
+    return loadBooks(db, userId, shelfIds).then((loaded) => ({ pool: [...loaded.values()].filter(ready), exclude: shelfExclude }))
+  }
+
+  // Books nobody on this account owns: the nearest tagged books in the catalog, topped up from Open Library
+  // when too few of them connect.
+  const beyondLibrary = async () => {
     const libraryIds = library.map((entry) => entry.bookId)
+    const beyond = new Set([...exclude, ...libraryIds])
     const nearest = await db
       .select({ bookId: bookEmbeddings.bookId })
       .from(bookEmbeddings)
       .where(and(eq(bookEmbeddings.axis, 'combined'), eq(bookEmbeddings.model, anchor.vectorModel ?? ''), libraryIds.length > 0 ? notInArray(bookEmbeddings.bookId, libraryIds) : undefined))
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
-    const catalog = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready)
-    ranked = rankCandidates(anchor, catalog, { surprise, exclude, weight })
+    let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready)
+    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, weight }).filter((candidate) => !candidate.looser)
+    if (source === 'discover' && solid.length < MIN_SOLID_CANDIDATES) {
+      const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond })
+      const fresh = found.ready.filter((id) => !pool.some((book) => book.id === id))
+      pool = [...pool, ...[...(await loadBooks(db, userId, fresh)).values()].filter(ready)]
+    }
+    return { pool, exclude: beyond }
   }
 
-  const best = pickBridge(anchor, ranked, surprise)
+  // Each source falls back on the other, so a reader always gets a bridge when any book connects.
+  const order = source === 'shelf' ? [fromShelf, beyondLibrary] : [beyondLibrary, fromShelf]
+  // The shelf, when chosen, wins with any link. A looser link to a new book gives way to a solid one on the shelf.
+  let best: ReturnType<typeof pickBridge> = null
+  for (const gather of order) {
+    const { pool, exclude: excluded } = await gather()
+    if (pool.length === 0) continue
+    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, weight }), surprise)
+    if (pick && (!best || (best.looser && !pick.looser))) best = pick
+    if (best && (!best.looser || source === 'shelf')) break
+  }
   if (!best) {
     return {
       bridge: null,
-      message: fromShelf
-        ? `No book on your to-read shelf connects to ${anchor.title} yet. Try another anchor.`
-        : `Nothing in the catalog connects to ${anchor.title} yet. Try another anchor.`,
+      message:
+        source === 'shelf'
+          ? `No book on your to-read shelf or beyond your library connects to ${anchor.title} yet. Try another anchor.`
+          : `No new book connects to ${anchor.title} yet, and nothing on your to-read shelf does either. Try again in a minute, or pick another anchor.`,
     }
   }
   const target = best.book as LoadedBook
@@ -388,4 +417,19 @@ export async function listBridges(db: Database, userId: string, anchorBookId?: s
     .orderBy(desc(bridges.updatedAt))
     .limit(200)
   return toViews(db, userId, rows.filter((row) => row.status !== 'waiting'))
+}
+
+// Where bridges look for the book they lead to: past the reader's library (the default) or their to-read shelf.
+export async function bridgeSource(db: Database, userId: string): Promise<BridgeSource> {
+  const [row] = await db.select({ settings: users.settings }).from(users).where(eq(users.id, userId)).limit(1)
+  const saved = row?.settings?.bridgeSource
+  return isBridgeSource(saved) ? saved : DEFAULT_BRIDGE_SOURCE
+}
+
+export async function setBridgeSource(db: Database, userId: string, source: BridgeSource): Promise<BridgeSource> {
+  await db
+    .update(users)
+    .set({ settings: sql`coalesce(${users.settings}, '{}'::jsonb) || ${JSON.stringify({ bridgeSource: source })}::jsonb` })
+    .where(eq(users.id, userId))
+  return source
 }

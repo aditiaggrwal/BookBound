@@ -105,12 +105,13 @@ async function fetchJson(url: string, timeoutMs = 8000): Promise<unknown> {
   }
 }
 
-export async function searchOpenLibrary(params: { q?: string; title?: string; author?: string; isbn?: string; limit?: number }): Promise<BookCandidate[]> {
+export async function searchOpenLibrary(params: { q?: string; title?: string; author?: string; isbn?: string; subject?: string; limit?: number }): Promise<BookCandidate[]> {
   const query = new URLSearchParams()
   if (params.q) query.set('q', params.q)
   if (params.title) query.set('title', params.title)
   if (params.author) query.set('author', params.author)
   if (params.isbn) query.set('isbn', params.isbn)
+  if (params.subject) query.set('subject', params.subject)
   query.set('limit', String(params.limit ?? 5))
   query.set('fields', 'key,title,author_name,isbn,cover_i,first_publish_year,subject,language')
   const key = query.toString()
