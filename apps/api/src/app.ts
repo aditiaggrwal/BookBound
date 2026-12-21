@@ -15,10 +15,10 @@ import type { ReviewAction } from './import/match'
 import { getUser } from './session'
 import { changePassword, readAccount, signIn, signOut, signUp } from './account/service'
 import { addLibraryBook, exportLibrary, removeLibraryBook, updateLibraryBook } from './library/service'
-import { libraryCsv } from '@bookbound/shared'
+import { isBridgeSource, libraryCsv } from '@bookbound/shared'
 import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
-import { bridgeAnchors, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, removeBridge, saveBridge, waitingBridge } from './bridges/service'
+import { bridgeAnchors, bridgeSource, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, removeBridge, saveBridge, setBridgeSource, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet } from './review/service'
 
 export function createApp(state: { db: Database | null }) {
@@ -204,6 +204,18 @@ export function createApp(state: { db: Database | null }) {
     return c.json({ anchors: await bridgeAnchors(db(), user.id) })
   })
 
+  app.get('/api/bridges/source', async (c) => {
+    const user = await getUser(c, db())
+    return c.json({ source: await bridgeSource(db(), user.id) })
+  })
+
+  app.put('/api/bridges/source', async (c) => {
+    const user = await getUser(c, db())
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null
+    if (!isBridgeSource(body?.source)) throw new HttpError('Choose discover or shelf.', 400)
+    return c.json({ source: await setBridgeSource(db(), user.id, body.source) })
+  })
+
   app.get('/api/bridges/waiting', async (c) => {
     const user = await getUser(c, db())
     limit(`bridge:${user.id}`, 60, 60 * 60 * 1000)
@@ -221,7 +233,8 @@ export function createApp(state: { db: Database | null }) {
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null
     const anchorBookId = typeof body?.anchorBookId === 'string' ? body.anchorBookId : undefined
     const skip = Array.isArray(body?.skip) ? body.skip.filter((id): id is string => typeof id === 'string').slice(0, 100) : []
-    return c.json(await generateBridge(db(), user.id, { anchorBookId, skip }))
+    const source = isBridgeSource(body?.source) ? body.source : undefined
+    return c.json(await generateBridge(db(), user.id, { anchorBookId, skip, source }))
   })
 
   app.get('/api/bridges/:id', async (c) => {

@@ -2,6 +2,10 @@
   "name": "@bookbound/worker",
   "private": true,
   "type": "module",
+  "exports": {
+    "./enrich": "./src/enrichment/enrich.ts",
+    "./tags": "./src/enrichment/tags.ts"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
