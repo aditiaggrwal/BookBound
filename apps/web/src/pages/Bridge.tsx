@@ -274,7 +274,7 @@ function BridgeCard({
 
       <div className="mt-5 flex flex-wrap gap-3">
         <Button onClick={onSave} disabled={busy || saved || bridge.status === 'dismissed'}>
-          {saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this bridge' : 'Add to TBR'}
+          {bridge.status === 'crossed' ? 'You read this' : saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this bridge' : 'Add to TBR'}
         </Button>
         <Button tone="quiet" onClick={onAnother} disabled={busy}>
           Try another bridge

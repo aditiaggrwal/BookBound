@@ -59,8 +59,11 @@ type MapPayload = {
 
 type Waiting = { bridge: BridgeView | null; message?: string }
 
-// Kept bridges stay on the map as faint routes: the trail your reading has taken.
-const KEPT_ROUTES = 8
+// Kept bridges are counted on their islands, and drawn only when one of those islands is open. The panel lists
+// them all; the map draws the latest few so a busy island stays readable.
+const DRAWN_KEPT = 8
+
+const touches = (bridge: BridgeView, landId: string) => bridge.anchor.landId === landId || bridge.target.landId === landId
 
 export function MapPage() {
   const [payload, setPayload] = useState<MapPayload | null>(null)
@@ -79,8 +82,8 @@ export function MapPage() {
     void api<Waiting>('/api/bridges/waiting')
       .then(setWaiting)
       .catch(() => setWaiting({ bridge: null, message: 'Bridges could not be loaded. Try again in a moment.' }))
-    void api<{ bridges: BridgeView[] }>('/api/bridges')
-      .then((body) => setKept(body.bridges.filter((bridge) => bridge.status === 'saved' || bridge.status === 'crossed')))
+    void api<{ bridges: BridgeView[] }>('/api/bridges?kept=1')
+      .then((body) => setKept(body.bridges))
       .catch(() => setKept([]))
   }, [])
 
@@ -121,8 +124,16 @@ export function MapPage() {
   const changes = useNewChanges(payload?.changes ?? [])
 
   const next = waiting?.bridge ?? null
-  const bridges = [...(next ? [next] : []), ...kept.filter((bridge) => bridge.id !== next?.id).slice(0, KEPT_ROUTES)]
-  const selectedBridge = bridges.find((bridge) => bridge.id === selectedRouteId) ?? null
+  const tucked = kept.filter((bridge) => bridge.id !== next?.id)
+  const selectedBridge = [...(next ? [next] : []), ...tucked].find((bridge) => bridge.id === selectedRouteId) ?? null
+  const openLand = selected.length === 1 ? selected[0]! : null
+  const landBridges = openLand ? tucked.filter((bridge) => touches(bridge, openLand.id)) : []
+  // The next bridge is always drawn. A kept one comes out when it, or an island it touches, is open.
+  const bridges = [
+    ...(next ? [next] : []),
+    ...landBridges.slice(0, DRAWN_KEPT),
+    ...(selectedBridge && selectedBridge.id !== next?.id ? [selectedBridge] : []),
+  ]
 
   const showBridge = (id: string) => {
     setSelectedIds([])
@@ -143,7 +154,7 @@ export function MapPage() {
   }
   const keep = (bridge: BridgeView) => {
     setKept((current) => [bridge, ...current.filter((item) => item.id !== bridge.id)])
-    // The kept bridge stays drawn as a trail; a new one lines up as the next bridge.
+    // The kept bridge stays drawn while it is open, then tucks into its islands; a new one lines up as the next.
     void api<Waiting>('/api/bridges/waiting')
       .then(setWaiting)
       .catch(() => setWaiting({ bridge: null, message: 'Bridges could not be loaded. Try again in a moment.' }))
@@ -188,7 +199,7 @@ export function MapPage() {
       />
     )
   } else if (selected.length > 0 || selectedLink) {
-    detail = <SelectionPanel selected={selected} pair={pair} link={selectedLink} links={links} onSelectLand={selectLand} onSelectPair={selectPair} />
+    detail = <SelectionPanel selected={selected} pair={pair} link={selectedLink} links={links} bridges={landBridges} onSelectLand={selectLand} onSelectPair={selectPair} onShowBridge={showBridge} />
   }
 
   const asideRef = useRef<HTMLElement>(null)
@@ -219,6 +230,7 @@ export function MapPage() {
               y: land.y,
               count: land.books.length,
               unread: land.unread.length,
+              bridges: tucked.filter((bridge) => touches(bridge, land.id)).length,
             }))}
             unknown={(payload.unknown ?? []).map((land) => ({ id: land.id, name: land.name, x: land.x, y: land.y }))}
             selectedIds={selected.map((land) => land.id)}
@@ -767,15 +779,20 @@ function SelectionPanel({
   pair,
   link,
   links,
+  bridges,
   onSelectLand,
   onSelectPair,
+  onShowBridge,
 }: {
   selected: MapLand[]
   pair: LandLink | null
   link: LandLink | null
   links: LandLink[]
+  // Kept bridges that touch the open land.
+  bridges: BridgeView[]
   onSelectLand: (id: string) => void
   onSelectPair: (a: string, b: string) => void
+  onShowBridge: (id: string) => void
 }) {
   if (link) {
     return (
@@ -828,6 +845,7 @@ function SelectionPanel({
         title={land.name}
         note={`${land.books.length} read${land.unread.length > 0 ? ` · ${land.unread.length} to read` : ''}`}
         books={land.books}
+        lead={bridges.length > 0 ? <LandBridges bridges={bridges} onShow={onShowBridge} /> : null}
       />
       {land.unread.length > 0 ? (
         <div className="mt-5 border-t border-white/10 pt-4">
@@ -867,6 +885,41 @@ function SelectionPanel({
 }
 
 const LIST_PREVIEW = 6
+// Short, so the land's books still show below its bridges.
+const BRIDGE_PREVIEW = 3
+
+function LandBridges({ bridges, onShow }: { bridges: BridgeView[]; onShow: (id: string) => void }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? bridges : bridges.slice(0, BRIDGE_PREVIEW)
+  return (
+    <div className="my-4 border-y border-white/10 py-3">
+      <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">Bridges you kept</p>
+      <ul className="mt-2 space-y-1">
+        {shown.map((bridge) => (
+          <li key={bridge.id}>
+            <button
+              type="button"
+              onClick={() => onShow(bridge.id)}
+              className="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-white/5"
+            >
+              <span className="min-w-0 font-serif text-[1rem] leading-snug text-[#dfe6ee]">
+                {bridge.anchor.title} <span className="text-[#93a3b5]">→</span> {bridge.target.title}
+              </span>
+              <span aria-hidden="true" className="shrink-0 text-[#93a3b5]">
+                ›
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {bridges.length > BRIDGE_PREVIEW ? (
+        <button type="button" onClick={() => setAll((value) => !value)} className="mt-1 min-h-9 px-2 text-sm text-amber">
+          {all ? 'Show fewer' : `Show all ${bridges.length}`}
+        </button>
+      ) : null}
+    </div>
+  )
+}
 
 function BookList({
   eyebrow,
@@ -874,6 +927,7 @@ function BookList({
   note,
   books,
   total,
+  lead,
   compact = false,
 }: {
   eyebrow: string
@@ -882,6 +936,8 @@ function BookList({
   books: MapMember[]
   // How many exist in all, when the list holds only some of them.
   total?: number
+  // Shown between the title and the books.
+  lead?: ReactNode
   compact?: boolean
 }) {
   const [all, setAll] = useState(false)
@@ -892,6 +948,7 @@ function BookList({
       <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">{eyebrow}</p>
       <h2 className={`mt-1 font-serif text-white ${compact ? 'text-lg' : 'text-2xl'}`}>{title}</h2>
       {note ? <p className="mt-1 text-sm text-muted">{note}</p> : null}
+      {lead}
       {shown.length > 0 ? (
         <ul className="mt-3 space-y-3">
           {shown.map((book) => (
