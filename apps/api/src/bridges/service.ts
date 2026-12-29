@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm
 import { bookEmbeddings, bookTags, books, bridges, userBooks, users } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
 import {
+  bridgeStatus,
   commonnessWeight,
   DEFAULT_SURPRISE,
   isPlaceholderPhrase,
@@ -296,7 +297,7 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
     return [
       {
         id: row.id,
-        status: row.status as BridgeStatus,
+        status: bridgeStatus(row.status as BridgeStatus, shelf.get(target.id)?.shelf),
         axis: row.axis as TagAxis,
         looser: row.looser,
         explanation: row.explanation,
@@ -353,7 +354,16 @@ export async function waitingBridge(db: Database, userId: string): Promise<Gener
     .where(and(eq(bridges.userId, userId), eq(bridges.status, 'waiting')))
     .orderBy(desc(bridges.createdAt))
     .limit(1)
-  if (row) return { bridge: await toView(db, userId, row) }
+  if (row) {
+    const [entry] = await db
+      .select({ shelf: userBooks.shelf })
+      .from(userBooks)
+      .where(and(eq(userBooks.userId, userId), eq(userBooks.bookId, row.targetBookId)))
+      .limit(1)
+    if (entry?.shelf !== 'read') return { bridge: await toView(db, userId, row) }
+    // The reader finished this book without keeping the bridge, so it no longer leads anywhere new.
+    await setStatus(db, row, 'viewed')
+  }
   return generateBridge(db, userId, { status: 'waiting' })
 }
 
@@ -417,6 +427,16 @@ export async function listBridges(db: Database, userId: string, anchorBookId?: s
     .orderBy(desc(bridges.updatedAt))
     .limit(200)
   return toViews(db, userId, rows.filter((row) => row.status !== 'waiting'))
+}
+
+// Every bridge the reader kept and has not crossed yet, newest first. These are the ones the map holds.
+export async function keptBridges(db: Database, userId: string): Promise<BridgeView[]> {
+  const rows = await db
+    .select()
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), eq(bridges.status, 'saved')))
+    .orderBy(desc(bridges.updatedAt))
+  return (await toViews(db, userId, rows)).filter((bridge) => bridge.status === 'saved')
 }
 
 // Where bridges look for the book they lead to: past the reader's library (the default) or their to-read shelf.

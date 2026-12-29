@@ -22,6 +22,7 @@ export type {
   TagSets,
 } from './types'
 export {
+  bridgeStatus,
   BRIDGE_AXES,
   BRIDGE_STATUSES,
   bridgeDifference,

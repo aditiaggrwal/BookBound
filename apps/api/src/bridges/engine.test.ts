@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  bridgeStatus,
   checkExplanation,
   commonnessWeight,
   countWords,
@@ -198,5 +199,19 @@ describe('parseExplanation', () => {
   it('reads fenced JSON from a model reply', () => {
     const parsed = parseExplanation('```json\n{"explanation":"Both share spare prose.","cited":["spare prose"]}\n```')
     expect(parsed).toEqual({ text: 'Both share spare prose.', cited: ['spare prose'] })
+  })
+})
+
+describe('bridgeStatus', () => {
+  it('crosses a kept bridge once its book is read, and only then', () => {
+    expect(bridgeStatus('saved', 'read')).toBe('crossed')
+    expect(bridgeStatus('saved', 'reading')).toBe('saved')
+    expect(bridgeStatus('saved', 'to-read')).toBe('saved')
+    expect(bridgeStatus('saved', undefined)).toBe('saved')
+  })
+
+  it('leaves bridges the reader did not keep as they are', () => {
+    expect(bridgeStatus('viewed', 'read')).toBe('viewed')
+    expect(bridgeStatus('dismissed', 'read')).toBe('dismissed')
   })
 })

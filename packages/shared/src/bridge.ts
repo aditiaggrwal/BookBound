@@ -4,6 +4,12 @@ export const BRIDGE_AXES: TagAxis[] = ['atmosphere', 'style', 'idea']
 export const BRIDGE_STATUSES = ['waiting', 'viewed', 'saved', 'crossed', 'dismissed'] as const
 export type BridgeStatus = (typeof BRIDGE_STATUSES)[number]
 
+// A kept bridge is crossed once the book it leads to has been read. This follows the shelf rather than being
+// stored, so it holds however the book was marked read, and undoes itself if the book goes back on a shelf.
+export function bridgeStatus(stored: BridgeStatus, targetShelf: string | null | undefined): BridgeStatus {
+  return stored === 'saved' && targetShelf === 'read' ? 'crossed' : stored
+}
+
 export const DEFAULT_SURPRISE = 0.5
 export const MAX_EXPLANATION_WORDS = 60
 const MAX_CONNECTIONS = 3

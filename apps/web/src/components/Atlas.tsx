@@ -142,6 +142,8 @@ export type AtlasLand = {
   y: number
   count: number
   unread: number
+  // Bridges the reader kept that touch this land, shown as a count until the land is opened.
+  bridges: number
 }
 
 export type AtlasUnknown = {
@@ -226,6 +228,9 @@ export function Atlas({
     .filter((link): link is NonNullable<typeof link> => link !== null)
     .sort((a, b) => EMPHASIS_RANK[a.emphasis] - EMPHASIS_RANK[b.emphasis])
   const highlighted = new Set(selectedIds)
+  // A route stays bright when it is the one opened, or when it touches the land that is open.
+  const fadedRoute = (route: AtlasRoute) =>
+    anySelected && selectedRouteId !== route.id && !selectedIds.some((id) => route.fromId === id || route.toId === id)
   const drawnRoutes = routes
     .map((route) => ({ route, geometry: routeGeometry(spots, route, ratio) }))
     .filter((item): item is { route: AtlasRoute; geometry: RouteGeometry } => item.geometry !== null)
@@ -249,6 +254,7 @@ export function Atlas({
               name={land.name}
               count={land.count}
               unread={land.unread}
+              bridges={land.bridges}
               selected={highlighted.has(land.id)}
               ratio={ratio}
               onSelect={onSelect}
@@ -316,7 +322,7 @@ export function Atlas({
           {drawnRoutes.map(({ route, geometry }) => {
             const next = route.kind === 'next'
             const selected = selectedRouteId === route.id
-            const faded = anySelected && !selected
+            const faded = fadedRoute(route)
             const label = `Bridge from ${route.from.title} to ${route.to.title}`
             return (
               <g key={route.id} opacity={faded ? 0.35 : 1}>
@@ -378,7 +384,7 @@ export function Atlas({
                 onSelectBook(pin.book.id, pin.route.id)
               }}
               aria-label={`${pin.role}: ${pin.book.title}. About this book`}
-              className={`route-pin absolute z-[34] -translate-x-1/2 -translate-y-full ${anySelected && selectedRouteId !== pin.route.id ? 'opacity-50' : ''}`}
+              className={`route-pin absolute z-[34] -translate-x-1/2 -translate-y-full ${fadedRoute(pin.route) ? 'opacity-50' : ''}`}
               style={{ left: `${pin.at.x}%`, top: `${pin.at.y}%` }}
             >
               <span className="block rounded-[5px] bg-[#ffd79a] p-[2px] shadow-[0_6px_18px_rgba(0,0,0,0.55),0_0_14px_rgba(240,180,94,0.55)]">
@@ -413,6 +419,7 @@ function Island({
   name,
   count,
   unread,
+  bridges,
   selected,
   ratio,
   onSelect,
@@ -423,6 +430,7 @@ function Island({
   name: string
   count: number
   unread: number
+  bridges: number
   selected: boolean
   ratio: number
   onSelect: (id: string) => void
@@ -436,7 +444,7 @@ function Island({
       <button
         type="button"
         aria-pressed={selected}
-        aria-label={`${name}, ${count === 1 ? '1 book read' : `${count} books read`}, ${unread} unread`}
+        aria-label={`${name}, ${count === 1 ? '1 book read' : `${count} books read`}, ${unread} unread${bridges > 0 ? `, ${bridges} kept ${bridges === 1 ? 'bridge' : 'bridges'}` : ''}`}
         onClick={(event) => {
           event.stopPropagation()
           onSelect(id)
@@ -471,6 +479,12 @@ function Island({
           <span className="flex items-center gap-1 text-[10.5px] leading-none text-[#c9d2dc]/90 xl:text-[11.5px]">
             <OpenBook />
             {count} read{unread > 0 ? <span className="text-[#93a3b5]">· {unread} to read</span> : null}
+            {bridges > 0 ? (
+              <span className="flex items-center gap-[3px] text-[#ffd79a]">
+                <SmallBridge />
+                {bridges}
+              </span>
+            ) : null}
           </span>
         </span>
       </button>
@@ -616,6 +630,14 @@ function Rose() {
         <text x="116" y="64">E</text>
         <text x="4" y="64">W</text>
       </g>
+    </svg>
+  )
+}
+
+function SmallBridge() {
+  return (
+    <svg width="13" height="10" viewBox="0 0 24 18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M1 14h22M3 14a9 9 0 0 1 18 0M8 14V7M12 14V5M16 14V7" />
     </svg>
   )
 }

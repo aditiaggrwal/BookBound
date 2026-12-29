@@ -18,7 +18,7 @@ import { addLibraryBook, exportLibrary, removeLibraryBook, updateLibraryBook } f
 import { isBridgeSource, libraryCsv } from '@bookbound/shared'
 import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
-import { bridgeAnchors, bridgeSource, dismissBridge, generateBridge, listBridges, nextBridge, openBridge, removeBridge, saveBridge, setBridgeSource, waitingBridge } from './bridges/service'
+import { bridgeAnchors, bridgeSource, dismissBridge, generateBridge, keptBridges, listBridges, nextBridge, openBridge, removeBridge, saveBridge, setBridgeSource, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet } from './review/service'
 
 export function createApp(state: { db: Database | null }) {
@@ -224,6 +224,7 @@ export function createApp(state: { db: Database | null }) {
 
   app.get('/api/bridges', async (c) => {
     const user = await getUser(c, db())
+    if (c.req.query('kept')) return c.json({ bridges: await keptBridges(db(), user.id) })
     return c.json({ bridges: await listBridges(db(), user.id, c.req.query('anchor') || undefined) })
   })
 
