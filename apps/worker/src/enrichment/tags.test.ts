@@ -76,6 +76,16 @@ describe('citation and usability', () => {
     expect(() => citeTags(raw, { description, subjects })).toThrow(/style evidence/)
   })
 
+  it('accepts a quote when the source has stray hyphens, invisible characters or doubled quote marks', () => {
+    const messy = 'An eminently read- able tour of the body. Per\u00adsonal and well-known stories, told with ""rigeur"" and care.'
+    const raw = parseTagSets(sets(3))
+    raw.style = ['eminently readable tour', 'Personal and well-known stories', 'told with "rigeur" and care'].map((evidence) => phrase({ evidence }))
+    const source = { description: `${description} ${messy}`, subjects }
+    expect(citeTags(raw, source).style).toHaveLength(3)
+    raw.style[0] = phrase({ evidence: 'eminently quotable tour' })
+    expect(() => citeTags(raw, source)).toThrow(/style evidence/)
+  })
+
   it('accepts a quote shortened with an ellipsis when each piece is in the source, in order', () => {
     const raw = parseTagSets(sets(3))
     raw.style[0] = { ...raw.style[0]!, evidence: 'The circus arrives... leaves a hush over the city' }
