@@ -80,11 +80,16 @@ export function isUsable(confidence: number): boolean {
   return confidence >= USABLE_CONFIDENCE
 }
 
+// Published descriptions carry typesetting leftovers: invisible hyphens inside words, words still split where a
+// line once broke ("read- able"), doubled quote marks. The model quotes the words without them, so they are
+// ignored on both sides. The words themselves must still match, in order.
 export function foldText(value: string): string {
   return value
     .toLowerCase()
-    .replace(/[“”]/g, '"')
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '')
+    .replace(/["“”„«»]/g, '')
     .replace(/[‘’]/g, "'")
+    .replace(/\s*[-\u2010\u2011]\s*/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
