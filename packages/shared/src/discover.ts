@@ -1,4 +1,6 @@
 import { normalizeAuthor, normalizeTitle } from './text'
+import { NEVER_AT } from './bridge'
+import type { Aversion } from './taste'
 import type { BookCandidate } from './types'
 
 // Where a bridge looks for the book it leads to: books the reader does not have yet, or their own to-read shelf.
@@ -100,10 +102,10 @@ const titleAuthor = (title: string, authors: string[]) => `${normalizeTitle(titl
 
 // Merges Open Library search hits into one ranked list of books the reader does not own. A book found by several
 // searches, near the top of each, and sharing subject headings with the anchor ranks first. Nothing here is
-// tagged yet, so this only decides which few are worth tagging.
+// tagged yet, so this only decides which few are worth tagging. Authors the reader has only disliked sink.
 export function rankDiscoveries(
   hits: DiscoveryHit[],
-  context: { anchor: { title: string; authors: string[]; subjects: string[]; language: string | null }; owned: OwnedBook[]; limit: number },
+  context: { anchor: { title: string; authors: string[]; subjects: string[]; language: string | null }; owned: OwnedBook[]; limit: number; aversion?: Aversion },
 ): ScoredDiscovery[] {
   const ownedKeys = new Set(context.owned.map((book) => book.openLibraryKey).filter((key): key is string => Boolean(key)))
   const ownedTitles = new Set(context.owned.map((book) => titleAuthor(book.title, book.authors)))
@@ -126,6 +128,8 @@ export function rankDiscoveries(
     if (ownedByTitle.get(normalizeTitle(book.title))?.some((names) => sharesSurname(names, book.authors))) continue
     if (NOT_A_BOOK.test(book.title)) continue
     if (context.anchor.language && book.language && book.language !== context.anchor.language) continue
+    const aversion = context.aversion?.(book) ?? 0
+    if (aversion >= NEVER_AT) continue
     const found = 1 - Math.min(hit.rank, 40) / 80
     const existing = merged.get(key)
     if (existing) {
@@ -135,7 +139,7 @@ export function rankDiscoveries(
     }
     const overlap = jaccard(words(specificSubjects(book.subjects)), anchorWords)
     const sameAuthor = book.authors.some((author) => anchorAuthors.has(normalizeAuthor(author)))
-    const score = hit.query.weight * found + 0.6 * overlap + (book.coverUrl ? 0.15 : -0.3) + (sameAuthor ? -0.25 : 0)
+    const score = hit.query.weight * found + 0.6 * overlap + (book.coverUrl ? 0.15 : -0.3) + (sameAuthor ? -0.25 : 0) - aversion
     merged.set(key, { candidate: book, score, queries: [hit.query.subject] })
   }
   return [...merged.values()]

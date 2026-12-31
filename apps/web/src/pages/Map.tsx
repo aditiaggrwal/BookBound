@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { BookDetail, BridgeView } from '@bookbound/shared'
+import type { BookDetail, BridgeView, DismissReason } from '@bookbound/shared'
 import { Atlas } from '../components/Atlas'
+import { DismissReasons } from '../components/DismissReasons'
 import { Cover, Notice, OpenBookIcon } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 
@@ -534,13 +535,16 @@ function BridgePanel({
   const [busy, setBusy] = useState<null | 'keep' | 'next' | 'dismiss' | 'remove'>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
+  // Turned down, and waiting for an optional reason before the next bridge is looked for.
+  const [turnedDown, setTurnedDown] = useState(false)
   useEffect(() => {
     setError(null)
     setConfirming(false)
+    setTurnedDown(false)
   }, [bridge.id])
   const kept = bridge.status === 'saved' || bridge.status === 'crossed'
 
-  async function run(action: 'keep' | 'next' | 'dismiss' | 'remove') {
+  async function run(action: 'keep' | 'next' | 'dismiss' | 'remove', reason: DismissReason | null = null) {
     setBusy(action)
     setError(null)
     try {
@@ -551,8 +555,10 @@ function BridgePanel({
         const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/save`, { method: 'POST' })
         onKeep(body.bridge)
       } else {
-        if (action === 'dismiss') await api(`/api/bridges/${bridge.id}/dismiss`, { method: 'POST' })
-        onReplaced(await api<Waiting>(`/api/bridges/${bridge.id}/next`, { method: 'POST' }))
+        if (action === 'dismiss' || reason) await api(`/api/bridges/${bridge.id}/dismiss`, { method: 'POST', body: JSON.stringify({ reason }) })
+        // The reason shapes what comes next, so the next bridge waits for it.
+        if (action === 'dismiss') setTurnedDown(true)
+        else onReplaced(await api<Waiting>(`/api/bridges/${bridge.id}/next`, { method: 'POST' }))
       }
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'That did not work. Try again.')
@@ -597,7 +603,22 @@ function BridgePanel({
       ) : null}
       {bridge.looser ? <p className="mt-2 text-xs text-[#93a3b5]">A looser link than most.</p> : null}
       {error ? <p className="mt-3 text-sm text-amber">{error}</p> : null}
-      {isNext ? (
+      {isNext && turnedDown ? (
+        <div className="mt-5">
+          <p className="mb-3 text-sm text-[#dfe6ee]">
+            What put you off? <span className="text-[#93a3b5]">Optional.</span>
+          </p>
+          <DismissReasons selected={null} disabled={busy !== null} onPick={(reason) => void run('next', reason)} />
+          <button
+            type="button"
+            onClick={() => void run('next')}
+            disabled={busy !== null}
+            className="mt-3 min-h-11 w-full rounded-full border border-[#c9d2dc]/35 px-4 text-sm text-cream hover:border-amber disabled:opacity-70"
+          >
+            {busy === 'next' ? 'Finding…' : 'Skip, show the next bridge'}
+          </button>
+        </div>
+      ) : isNext ? (
         <div className="mt-5 grid grid-cols-2 gap-2">
           <button
             type="button"

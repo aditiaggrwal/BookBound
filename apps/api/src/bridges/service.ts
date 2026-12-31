@@ -3,11 +3,20 @@ import { bookEmbeddings, bookTags, books, bridges, userBooks, users } from '@boo
 import type { Database } from '@bookbound/db'
 import {
   bridgeStatus,
+  buildAversion,
+  candidateTier,
   commonnessWeight,
   DEFAULT_SURPRISE,
   isPlaceholderPhrase,
   pickBridge,
   type PhraseWeight,
+  type Steering,
+  type TasteSignal,
+  type TurnedDownFor,
+  type DismissReason,
+  NOT_NOW_DAYS,
+  LOW_RATING,
+  tasteValue,
   rankCandidates,
   type BridgeBook,
   type BridgeSource,
@@ -106,6 +115,59 @@ function ready(book: LoadedBook | undefined): book is LoadedBook {
   return Boolean(book && !book.thin && book.vectors.combined && book.tags.some((tag) => tag.usable))
 }
 
+type Taste = { signals: TasteSignal[]; reasons: TurnedDownFor }
+
+// Every book the reader has an opinion on: the ones they rated, and the ones they turned down on a bridge.
+async function readerTaste(db: Database, userId: string): Promise<Taste> {
+  const [rated, turnedDown] = await Promise.all([
+    db.select({ bookId: userBooks.bookId, rating: userBooks.rating }).from(userBooks).where(and(eq(userBooks.userId, userId), sql`${userBooks.rating} > 0`)),
+    turnedDownBooks(db, userId),
+  ])
+  const reasons: TurnedDownFor = { slow: 0, dark: 0, authors: [] }
+  const values = new Map<string, number>()
+  for (const entry of rated) values.set(entry.bookId, tasteValue(entry.rating, false) ?? 0)
+  for (const row of turnedDown) {
+    // Once a book has been read and rated, the rating says more than the bridge did.
+    if (values.has(row.bookId)) continue
+    const value = tasteValue(null, true, row.reason)
+    if (value !== null) values.set(row.bookId, value)
+    if (row.reason === 'slow' || row.reason === 'dark') reasons[row.reason] += 1
+    if (row.reason === 'author') reasons.authors.push(row.authors)
+  }
+  // With nothing disliked there is no need to load what every rated book is like.
+  if (![...values.values()].some((value) => value < 0)) return { signals: [], reasons }
+  const rows = await db
+    .select({ id: books.id, authors: books.authors, vector: bookEmbeddings.embedding, model: bookEmbeddings.model })
+    .from(books)
+    .leftJoin(bookEmbeddings, and(eq(bookEmbeddings.bookId, books.id), eq(bookEmbeddings.axis, 'combined')))
+    .where(inArray(books.id, [...values.keys()]))
+  const signals = rows.map((row) => ({ value: values.get(row.id) ?? 0, authors: row.authors, vector: row.vector ?? undefined, vectorModel: row.model }))
+  return { signals, reasons }
+}
+
+// One row per book: the latest time it was turned down is the one that counts.
+async function turnedDownBooks(db: Database, userId: string) {
+  return db
+    .selectDistinctOn([bridges.targetBookId], { bookId: bridges.targetBookId, reason: bridges.dismissReason, authors: books.authors })
+    .from(bridges)
+    .innerJoin(books, eq(books.id, bridges.targetBookId))
+    .where(and(eq(bridges.userId, userId), eq(bridges.status, 'dismissed')))
+    .orderBy(bridges.targetBookId, desc(bridges.updatedAt))
+}
+
+// How many books bridges are steering away from, for the reader to see.
+export async function bridgeSteering(db: Database, userId: string): Promise<Steering> {
+  const [rated, turnedDown] = await Promise.all([
+    db.select({ bookId: userBooks.bookId, rating: userBooks.rating }).from(userBooks).where(and(eq(userBooks.userId, userId), sql`${userBooks.rating} > 0`)),
+    turnedDownBooks(db, userId),
+  ])
+  const ratedIds = new Set(rated.map((entry) => entry.bookId))
+  return {
+    lowRated: rated.filter((entry) => (entry.rating ?? 0) <= LOW_RATING).length,
+    turnedDown: turnedDown.filter((row) => row.reason !== 'not-now' && !ratedIds.has(row.bookId)).length,
+  }
+}
+
 export async function bridgeAnchors(db: Database, userId: string) {
   const rows = await db
     .select({ bookId: userBooks.bookId, rating: userBooks.rating, title: books.title, authors: books.authors, coverUrl: books.coverUrl })
@@ -156,9 +218,18 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   const settled = await db
     .select({ targetBookId: bridges.targetBookId })
     .from(bridges)
-    .where(and(eq(bridges.userId, userId), inArray(bridges.status, SETTLED)))
+    .where(
+      and(
+        eq(bridges.userId, userId),
+        inArray(bridges.status, SETTLED),
+        // "Not right now" wears off, and the book can be suggested again.
+        sql`not (${bridges.status} = 'dismissed' and ${bridges.dismissReason} is not distinct from 'not-now' and ${bridges.updatedAt} < now() - make_interval(days => ${NOT_NOW_DAYS}))`,
+      ),
+    )
   const exclude = new Set([anchor.id, ...(options.skip ?? []), ...settled.map((row) => row.targetBookId)])
   const weight = await phraseWeight(db)
+  const taste = await readerTaste(db, userId)
+  const aversion = buildAversion(taste.signals, taste.reasons, [...anchorBooks.values()])
   const source = options.source ?? (await bridgeSource(db, userId))
 
   const fromShelf = () => {
@@ -180,9 +251,9 @@ export async function generateBridge(db: Database, userId: string, options: Gene
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
     let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready)
-    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, weight }).filter((candidate) => !candidate.looser)
+    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, weight, aversion }).filter((candidate) => candidateTier(candidate) === 0)
     if (source === 'discover' && solid.length < MIN_SOLID_CANDIDATES) {
-      const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond })
+      const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond, aversion })
       const fresh = found.ready.filter((id) => !pool.some((book) => book.id === id))
       pool = [...pool, ...[...(await loadBooks(db, userId, fresh)).values()].filter(ready)]
     }
@@ -191,14 +262,15 @@ export async function generateBridge(db: Database, userId: string, options: Gene
 
   // Each source falls back on the other, so a reader always gets a bridge when any book connects.
   const order = source === 'shelf' ? [fromShelf, beyondLibrary] : [beyondLibrary, fromShelf]
-  // The shelf, when chosen, wins with any link. A looser link to a new book gives way to a solid one on the shelf.
+  // The shelf, when chosen, wins with any link. A looser link to a new book, or a new
+  // book like ones the reader disliked, gives way to a better one on the shelf.
   let best: ReturnType<typeof pickBridge> = null
   for (const gather of order) {
     const { pool, exclude: excluded } = await gather()
     if (pool.length === 0) continue
-    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, weight }), surprise)
-    if (pick && (!best || (best.looser && !pick.looser))) best = pick
-    if (best && (!best.looser || source === 'shelf')) break
+    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, weight, aversion }), surprise)
+    if (pick && (!best || candidateTier(pick) < candidateTier(best))) best = pick
+    if (best && (candidateTier(best) === 0 || source === 'shelf')) break
   }
   if (!best) {
     return {
@@ -233,7 +305,8 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     .values({ id: crypto.randomUUID(), userId, anchorBookId: anchor.id, targetBookId: target.id, status, createdAt: now, ...values })
     .onConflictDoUpdate({
       target: [bridges.userId, bridges.anchorBookId, bridges.targetBookId],
-      set: { ...values, status: sql`case when ${bridges.status} in ('waiting', 'viewed') then ${status} else ${bridges.status} end` },
+      // A dismissed pair only comes round again once "not right now" has worn off, so it starts afresh.
+      set: { ...values, dismissReason: null, status: sql`case when ${bridges.status} in ('waiting', 'viewed', 'dismissed') then ${status} else ${bridges.status} end` },
     })
     .returning()
   if (!row) throw new Error('The bridge was not saved.')
@@ -298,6 +371,7 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
       {
         id: row.id,
         status: bridgeStatus(row.status as BridgeStatus, shelf.get(target.id)?.shelf),
+        reason: row.status === 'dismissed' ? row.dismissReason : null,
         axis: row.axis as TagAxis,
         looser: row.looser,
         explanation: row.explanation,
@@ -405,10 +479,16 @@ export async function saveBridge(db: Database, userId: string, id: string): Prom
   return toView(db, userId, row)
 }
 
-export async function dismissBridge(db: Database, userId: string, id: string): Promise<BridgeView> {
+// Turns a bridge down. The reason is optional, and can be added, changed or cleared afterwards.
+export async function dismissBridge(db: Database, userId: string, id: string, reason: DismissReason | null = null): Promise<BridgeView> {
   const row = await ownBridge(db, userId, id)
   if (row.status === 'crossed') throw new HttpError('You have already read this one.', 400)
-  return toView(db, userId, await setStatus(db, row, 'dismissed'))
+  const [updated] = await db
+    .update(bridges)
+    .set({ status: 'dismissed', dismissReason: reason, updatedAt: new Date() })
+    .where(eq(bridges.id, row.id))
+    .returning()
+  return toView(db, userId, updated ?? row)
 }
 
 // Removes a bridge from the reader's map and history. The book itself stays on their shelf; only the
