@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import type { BridgeConnection, BridgeSource, BridgeView } from '@bookbound/shared'
+import type { BridgeConnection, BridgeSource, BridgeView, DismissReason, Steering } from '@bookbound/shared'
 import { Button, Card, Cover, Notice, SkeletonRows } from '../components/ui'
+import { dismissedEffect, dismissedLabel, DismissReasons } from '../components/DismissReasons'
 import { api, ApiError } from '../lib/api'
 
 type Anchor = { bookId: string; title: string; authors: string[]; coverUrl: string | null; rating: number | null }
@@ -36,6 +37,8 @@ export function BridgePage() {
   const [busy, setBusy] = useState(false)
   const [historyKey, setHistoryKey] = useState(0)
   const [source, setSource] = useState<BridgeSource | null>(null)
+  const [removed, setRemoved] = useState(0)
+  const [steering, setSteering] = useState<Steering | null>(null)
 
   useEffect(() => {
     void api<{ anchors: Anchor[] }>('/api/bridges/anchors')
@@ -45,6 +48,13 @@ export function BridgePage() {
       .then((body) => setSource(body.source))
       .catch(() => setSource('discover'))
   }, [])
+
+  // Turning a bridge down, or removing one from the list below, changes what later bridges steer away from.
+  useEffect(() => {
+    void api<Steering>('/api/bridges/steering')
+      .then(setSteering)
+      .catch(() => setSteering(null))
+  }, [historyKey, removed])
 
   async function chooseSource(next: BridgeSource) {
     if (next === source) return
@@ -90,15 +100,17 @@ export function BridgePage() {
     if (anchorParam) void generate(anchorParam, [])
   }, [id, anchorParam])
 
-  async function act(action: 'save' | 'dismiss') {
+  async function act(action: 'save' | 'dismiss', reason: DismissReason | null = null) {
     if (!bridge) return
     setBusy(true)
     setError(null)
     try {
-      const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/${action}`, { method: 'POST' })
+      const body = await api<{ bridge: BridgeView }>(`/api/bridges/${bridge.id}/${action}`, {
+        method: 'POST',
+        ...(action === 'dismiss' ? { body: JSON.stringify({ reason }) } : {}),
+      })
       setBridge(body.bridge)
       setHistoryKey((key) => key + 1)
-      if (action === 'dismiss') setNote(`${bridge.target.title} will not be suggested again.`)
     } catch (caught) {
       setError(message(caught, 'That did not save. Try again.'))
     } finally {
@@ -119,6 +131,7 @@ export function BridgePage() {
         onSurprise={() => void generate(undefined, [])}
       />
       {anchors && anchors.length > 0 && source ? <SourcePicker source={source} busy={busy} onChange={(next) => void chooseSource(next)} /> : null}
+      {anchors && anchors.length > 0 && steering ? <SteeringLine steering={steering} /> : null}
 
       <div className="mt-6 space-y-4">
         {error ? <Notice tone="error">{error}</Notice> : null}
@@ -131,13 +144,13 @@ export function BridgePage() {
             bridge={bridge}
             busy={busy}
             onSave={() => void act('save')}
-            onDismiss={() => void act('dismiss')}
+            onDismiss={(reason) => void act('dismiss', reason)}
             onAnother={() => void generate(bridge.anchor.bookId, [...skip, bridge.target.bookId])}
           />
         ) : null}
       </div>
 
-      <History key={historyKey} anchors={anchors ?? []} currentId={bridge?.id ?? null} />
+      <History key={historyKey} anchors={anchors ?? []} currentId={bridge?.id ?? null} onRemoved={() => setRemoved((count) => count + 1)} />
     </div>
   )
 }
@@ -214,6 +227,16 @@ function SourcePicker({ source, busy, onChange }: { source: BridgeSource; busy: 
   )
 }
 
+function SteeringLine({ steering }: { steering: Steering }) {
+  const count = (books: number) => (books === 1 ? 'one' : books.toLocaleString())
+  const parts = [
+    steering.lowRated > 0 ? `${count(steering.lowRated)} you rated low` : null,
+    steering.turnedDown > 0 ? `${count(steering.turnedDown)} you turned down` : null,
+  ].filter(Boolean)
+  if (parts.length === 0) return null
+  return <p className="mt-3 text-sm text-muted">Steering away from books like the {parts.join(' and the ')}.</p>
+}
+
 function BridgeCard({
   bridge,
   busy,
@@ -224,7 +247,7 @@ function BridgeCard({
   bridge: BridgeView
   busy: boolean
   onSave: () => void
-  onDismiss: () => void
+  onDismiss: (reason: DismissReason | null) => void
   onAnother: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -272,6 +295,18 @@ function BridgeCard({
         </div>
       ) : null}
 
+      {bridge.status === 'dismissed' ? (
+        <div className="mt-5 rounded-2xl border border-line p-4">
+          <p className="mb-3 text-sm text-cream">
+            What put you off? <span className="text-muted">Optional.</span>
+          </p>
+          <DismissReasons selected={bridge.reason} disabled={busy} onPick={(reason) => onDismiss(reason === bridge.reason ? null : reason)} />
+          <p className="mt-3 text-sm text-muted" aria-live="polite">
+            {dismissedEffect(bridge.reason, bridge.target.title, bridge.target.authors[0])} To undo this, remove it from Your bridges below.
+          </p>
+        </div>
+      ) : null}
+
       <div className="mt-5 flex flex-wrap gap-3">
         <Button onClick={onSave} disabled={busy || saved || bridge.status === 'dismissed'}>
           {bridge.status === 'crossed' ? 'You read this' : saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this bridge' : 'Add to TBR'}
@@ -283,7 +318,7 @@ function BridgeCard({
           {expanded ? 'Hide connection' : 'View connection'}
         </Button>
         {!saved && bridge.status !== 'dismissed' ? (
-          <Button tone="quiet" onClick={onDismiss} disabled={busy}>
+          <Button tone="quiet" onClick={() => onDismiss(null)} disabled={busy}>
             Not for me
           </Button>
         ) : null}
@@ -310,7 +345,7 @@ function End({ label, end }: { label: string; end: BridgeView['anchor'] }) {
   )
 }
 
-function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string | null }) {
+function History({ anchors, currentId, onRemoved }: { anchors: Anchor[]; currentId: string | null; onRemoved: () => void }) {
   const [filter, setFilter] = useState('')
   const [rows, setRows] = useState<BridgeView[] | null>(null)
   const [confirmId, setConfirmId] = useState<string | null>(null)
@@ -324,6 +359,7 @@ function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string 
       await api(`/api/bridges/${id}`, { method: 'DELETE' })
       setRows((current) => current?.filter((row) => row.id !== id) ?? null)
       setConfirmId(null)
+      onRemoved()
     } catch (caught) {
       setRemoveError(message(caught, 'That bridge was not removed. Try again.'))
     } finally {
@@ -368,7 +404,7 @@ function History({ anchors, currentId }: { anchors: Anchor[]; currentId: string 
                 <span className="text-muted"> → </span>
                 <span className="font-serif text-lg">{row.target.title}</span>
               </span>
-              <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{STATUS_LABEL[row.status]}</span>
+              <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{row.status === 'dismissed' ? dismissedLabel(row.reason) : STATUS_LABEL[row.status]}</span>
             </Link>
             {confirmId === row.id ? (
               <span className="flex items-center gap-1 py-2">

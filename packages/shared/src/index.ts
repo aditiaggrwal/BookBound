@@ -22,10 +22,12 @@ export type {
   TagSets,
 } from './types'
 export {
+  AVOID_AT,
   bridgeStatus,
   BRIDGE_AXES,
   BRIDGE_STATUSES,
   bridgeDifference,
+  candidateTier,
   checkExplanation,
   commonnessWeight,
   cosine,
@@ -52,6 +54,8 @@ export type {
   PhraseWeight,
   RankedCandidate,
 } from './bridge'
+export { buildAversion, DISMISS_REASONS, isDismissReason, LOW_RATING, NOT_NOW_DAYS, qualityOf, tasteValue } from './taste'
+export type { Aversion, DismissReason, Steering, TasteBook, TasteSignal, TurnedDownFor } from './taste'
 export {
   BIOMES,
   borderLinks,

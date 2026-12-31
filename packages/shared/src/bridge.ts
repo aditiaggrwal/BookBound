@@ -1,3 +1,4 @@
+import type { Aversion, DismissReason } from './taste'
 import type { TagAxis } from './types'
 
 export const BRIDGE_AXES: TagAxis[] = ['atmosphere', 'style', 'idea']
@@ -17,6 +18,12 @@ const MAX_CONNECTIONS = 3
 const SHARED_OVERLAP = 0.34
 // Without a shared phrase, an axis this close in embedding space still counts as a real connection.
 const STRONG_COSINE = 0.6
+// At or past this aversion a book is offered only when nothing else connects. One turned-down bridge, or several, never
+// reaches it alone; a book rated 2 stars or lower does when nothing the reader liked is as close.
+export const AVOID_AT = 0.5
+// An aversion this strong is the reader asking not to see an author, so the book is never offered.
+export const NEVER_AT = 1
+export const AVERSION_PENALTY = 0.25
 
 export type BridgeTag = {
   axis: string
@@ -58,6 +65,8 @@ export type RankedCandidate = {
   axisScores: Record<TagAxis, number>
   connections: BridgeConnection[]
   looser: boolean
+  // Close to books the reader rated low, with nothing they liked as near.
+  avoid: boolean
 }
 
 export type BridgeEnd = {
@@ -90,6 +99,8 @@ export type BookDetail = {
 export type BridgeView = {
   id: string
   status: BridgeStatus
+  // Why the reader turned it down, when they said.
+  reason: DismissReason | null
   axis: TagAxis
   looser: boolean
   explanation: string
@@ -221,20 +232,30 @@ export function scoreCandidate(
   const fallback = ranked.find((pair) => pair.axis === axis) ?? ranked[0]
   const connections = shared.length > 0 ? shared : fallback ? [fallback] : []
   if (connections.length === 0) return null
-  return { book: target, axis: connections[0]?.shared ? connections[0].axis : axis, score, axisScores, connections, looser }
+  return { book: target, axis: connections[0]?.shared ? connections[0].axis : axis, score, axisScores, connections, looser, avoid: false }
+}
+
+// 0 for a solid match, 1 for a looser link, 2 for a book like ones the reader disliked. Lower is offered first.
+export function candidateTier(candidate: Pick<RankedCandidate, 'looser' | 'avoid'>): number {
+  return candidate.avoid ? 2 : candidate.looser ? 1 : 0
 }
 
 export function rankCandidates(
   anchor: BridgeBook,
   candidates: BridgeBook[],
-  options: { surprise?: number; exclude?: Iterable<string>; weight?: PhraseWeight } = {},
+  options: { surprise?: number; exclude?: Iterable<string>; weight?: PhraseWeight; aversion?: Aversion } = {},
 ): RankedCandidate[] {
   const excluded = new Set(options.exclude ?? [])
   return candidates
     .filter((candidate) => !excluded.has(candidate.id))
     .map((candidate) => scoreCandidate(anchor, candidate, options.surprise, options.weight))
     .filter((candidate): candidate is RankedCandidate => candidate !== null)
-    .sort((a, b) => Number(a.looser) - Number(b.looser) || b.score - a.score || a.book.title.localeCompare(b.book.title))
+    .flatMap((candidate) => {
+      const aversion = options.aversion?.(candidate.book) ?? 0
+      if (aversion >= NEVER_AT) return []
+      return { ...candidate, score: candidate.score - AVERSION_PENALTY * aversion, avoid: aversion >= AVOID_AT }
+    })
+    .sort((a, b) => candidateTier(a) - candidateTier(b) || b.score - a.score || a.book.title.localeCompare(b.book.title))
 }
 
 // A bridge should lead somewhere: the best solid match on a different land wins over a closer one at home.
@@ -243,7 +264,7 @@ export function rankCandidates(
 export function pickBridge(anchor: BridgeBook, ranked: RankedCandidate[], surprise = DEFAULT_SURPRISE): RankedCandidate | null {
   const first = ranked[0] ?? null
   if (surprise < DEFAULT_SURPRISE || anchor.landId === null) return first
-  return ranked.find((candidate) => !candidate.looser && candidate.book.landId !== anchor.landId) ?? first
+  return ranked.find((candidate) => candidateTier(candidate) === 0 && candidate.book.landId !== anchor.landId) ?? first
 }
 
 const AXIS_LABEL: Record<TagAxis, string> = { atmosphere: 'atmosphere', style: 'style', idea: 'idea' }

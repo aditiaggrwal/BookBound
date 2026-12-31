@@ -15,10 +15,10 @@ import type { ReviewAction } from './import/match'
 import { getUser } from './session'
 import { changePassword, readAccount, signIn, signOut, signUp } from './account/service'
 import { addLibraryBook, exportLibrary, removeLibraryBook, updateLibraryBook } from './library/service'
-import { isBridgeSource, libraryCsv } from '@bookbound/shared'
+import { isBridgeSource, isDismissReason, libraryCsv } from '@bookbound/shared'
 import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
-import { bridgeAnchors, bridgeSource, dismissBridge, generateBridge, keptBridges, listBridges, nextBridge, openBridge, removeBridge, saveBridge, setBridgeSource, waitingBridge } from './bridges/service'
+import { bridgeAnchors, bridgeSource, bridgeSteering, dismissBridge, generateBridge, keptBridges, listBridges, nextBridge, openBridge, removeBridge, saveBridge, setBridgeSource, waitingBridge } from './bridges/service'
 import { judgeTags, librarySummary, listLibrary, loadReviewSeed, retryTagging, reviewSet } from './review/service'
 
 export function createApp(state: { db: Database | null }) {
@@ -209,6 +209,11 @@ export function createApp(state: { db: Database | null }) {
     return c.json({ source: await bridgeSource(db(), user.id) })
   })
 
+  app.get('/api/bridges/steering', async (c) => {
+    const user = await getUser(c, db())
+    return c.json(await bridgeSteering(db(), user.id))
+  })
+
   app.put('/api/bridges/source', async (c) => {
     const user = await getUser(c, db())
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null
@@ -255,7 +260,10 @@ export function createApp(state: { db: Database | null }) {
 
   app.post('/api/bridges/:id/dismiss', async (c) => {
     const user = await getUser(c, db())
-    return c.json({ bridge: await dismissBridge(db(), user.id, c.req.param('id')) })
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown> | null
+    const reason = body?.reason ?? null
+    if (reason !== null && !isDismissReason(reason)) throw new HttpError('Choose too slow, too dark, not this author or not right now.', 400)
+    return c.json({ bridge: await dismissBridge(db(), user.id, c.req.param('id'), reason) })
   })
 
   app.delete('/api/bridges/:id', async (c) => {

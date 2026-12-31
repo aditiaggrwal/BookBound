@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { boolean, customType, integer, jsonb, pgTable, real, text, timestamp } from 'drizzle-orm/pg-core'
-import type { BookCandidate, BridgeConnection, ParsedBook } from '@bookbound/shared'
+import type { BookCandidate, BridgeConnection, DismissReason, ParsedBook } from '@bookbound/shared'
 
 const vector256 = customType<{ data: number[]; driverData: string }>({
   dataType() {
@@ -146,6 +146,7 @@ export const bridges = pgTable('bridges', {
   anchorLandId: text('anchor_land_id'),
   targetLandId: text('target_land_id'),
   status: text('status').notNull(),
+  dismissReason: text('dismiss_reason').$type<DismissReason>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })

@@ -6,6 +6,7 @@ import {
   parseTagSubjects,
   rankDiscoveries,
   usableTags,
+  type Aversion,
   type BridgeBook,
   type DiscoveryHit,
   type PhraseWeight,
@@ -125,7 +126,7 @@ export async function discoverBooks(
   db: Database,
   userId: string,
   anchor: Anchor,
-  options: { weight: PhraseWeight; exclude: Set<string>; budgetMs?: number },
+  options: { weight: PhraseWeight; exclude: Set<string>; aversion?: Aversion; budgetMs?: number },
 ): Promise<Discovery> {
   const [anchorRow] = await db.select({ subjects: books.subjects, language: books.language }).from(books).where(eq(books.id, anchor.id)).limit(1)
   const subjects = await tagSubjects(anchor, options.weight)
@@ -148,6 +149,7 @@ export async function discoverBooks(
     anchor: { title: anchor.title, authors: anchor.authors, subjects: anchorRow?.subjects ?? [], language: anchorRow?.language ?? null },
     owned,
     limit: SHORTLIST,
+    aversion: options.aversion,
   })
 
   // Some finds are in the catalog already (another reader's book, or found for an earlier bridge).
