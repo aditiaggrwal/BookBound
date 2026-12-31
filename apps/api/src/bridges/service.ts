@@ -7,6 +7,7 @@ import {
   candidateTier,
   commonnessWeight,
   DEFAULT_SURPRISE,
+  editionsOf,
   isPlaceholderPhrase,
   pickBridge,
   type PhraseWeight,
@@ -227,6 +228,9 @@ export async function generateBridge(db: Database, userId: string, options: Gene
       ),
     )
   const exclude = new Set([anchor.id, ...(options.skip ?? []), ...settled.map((row) => row.targetBookId)])
+  // Another edition of a book is the same book to a reader, so records are compared by title and author too.
+  const named = new Map((await titlesOf(db, [...new Set([...exclude, ...library.map((entry) => entry.bookId)])])).map((book) => [book.id, book]))
+  const editions = (ids: Iterable<string>) => editionsOf([...ids].flatMap((id) => named.get(id) ?? []))
   const weight = await phraseWeight(db)
   const taste = await readerTaste(db, userId)
   const aversion = buildAversion(taste.signals, taste.reasons, [...anchorBooks.values()])
@@ -236,7 +240,11 @@ export async function generateBridge(db: Database, userId: string, options: Gene
     const shelfExclude = new Set(exclude)
     for (const entry of library) if (entry.shelf !== 'to-read') shelfExclude.add(entry.bookId)
     const shelfIds = library.filter((entry) => entry.shelf === 'to-read' && !shelfExclude.has(entry.bookId)).map((entry) => entry.bookId)
-    return loadBooks(db, userId, shelfIds).then((loaded) => ({ pool: [...loaded.values()].filter(ready), exclude: shelfExclude }))
+    const taken = editions(shelfExclude)
+    return loadBooks(db, userId, shelfIds).then((loaded) => ({
+      pool: [...loaded.values()].filter(ready).filter((book) => !taken(book)),
+      exclude: shelfExclude,
+    }))
   }
 
   // Books nobody on this account owns: the nearest tagged books in the catalog, topped up from Open Library
@@ -244,18 +252,19 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   const beyondLibrary = async () => {
     const libraryIds = library.map((entry) => entry.bookId)
     const beyond = new Set([...exclude, ...libraryIds])
+    const taken = editions(beyond)
     const nearest = await db
       .select({ bookId: bookEmbeddings.bookId })
       .from(bookEmbeddings)
       .where(and(eq(bookEmbeddings.axis, 'combined'), eq(bookEmbeddings.model, anchor.vectorModel ?? ''), libraryIds.length > 0 ? notInArray(bookEmbeddings.bookId, libraryIds) : undefined))
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
-    let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready)
+    let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready).filter((book) => !taken(book))
     const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, weight, aversion }).filter((candidate) => candidateTier(candidate) === 0)
     if (source === 'discover' && solid.length < MIN_SOLID_CANDIDATES) {
       const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond, aversion })
       const fresh = found.ready.filter((id) => !pool.some((book) => book.id === id))
-      pool = [...pool, ...[...(await loadBooks(db, userId, fresh)).values()].filter(ready)]
+      pool = [...pool, ...[...(await loadBooks(db, userId, fresh)).values()].filter(ready).filter((book) => !taken(book))]
     }
     return { pool, exclude: beyond }
   }
@@ -319,6 +328,27 @@ export async function generateBridge(db: Database, userId: string, options: Gene
       .where(and(eq(bridges.userId, userId), eq(bridges.status, 'waiting'), ne(bridges.id, row.id)))
   }
   return { bridge: await toView(db, userId, row) }
+}
+
+async function titlesOf(db: Database, ids: string[]) {
+  if (ids.length === 0) return []
+  return db.select({ id: books.id, title: books.title, authors: books.authors }).from(books).where(inArray(books.id, ids))
+}
+
+// Whether a bridge leads to its own starting book, or to one the reader already has, in any edition. A book on the
+// to-read shelf is a fair place to lead, unless another edition of it has been read or started.
+async function leadsNowhereNew(db: Database, userId: string, row: BridgeRow): Promise<boolean> {
+  const library = await db
+    .select({ id: books.id, title: books.title, authors: books.authors, shelf: userBooks.shelf })
+    .from(userBooks)
+    .innerJoin(books, eq(books.id, userBooks.bookId))
+    .where(eq(userBooks.userId, userId))
+  const ends = await titlesOf(db, [row.anchorBookId, row.targetBookId])
+  const target = ends.find((book) => book.id === row.targetBookId)
+  if (!target) return true
+  const onShelf = library.some((book) => book.id === target.id && book.shelf === 'to-read')
+  const had = onShelf ? library.filter((book) => book.shelf !== 'to-read') : library
+  return editionsOf([...ends.filter((book) => book.id !== target.id), ...had])(target)
 }
 
 // Explanations do not mention the reader, so one written by the model for this pair is reused for everyone.
@@ -429,13 +459,8 @@ export async function waitingBridge(db: Database, userId: string): Promise<Gener
     .orderBy(desc(bridges.createdAt))
     .limit(1)
   if (row) {
-    const [entry] = await db
-      .select({ shelf: userBooks.shelf })
-      .from(userBooks)
-      .where(and(eq(userBooks.userId, userId), eq(userBooks.bookId, row.targetBookId)))
-      .limit(1)
-    if (entry?.shelf !== 'read') return { bridge: await toView(db, userId, row) }
-    // The reader finished this book without keeping the bridge, so it no longer leads anywhere new.
+    if (!(await leadsNowhereNew(db, userId, row))) return { bridge: await toView(db, userId, row) }
+    // The reader has this book by now, or had it all along as another edition.
     await setStatus(db, row, 'viewed')
   }
   return generateBridge(db, userId, { status: 'waiting' })
