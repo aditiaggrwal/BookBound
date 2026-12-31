@@ -153,12 +153,14 @@ export type AtlasUnknown = {
   y: number
 }
 
-// A bridge drawn on the map: from the island of a book you loved to the island of one you have not read.
+// A bridge drawn on the map: from the island of the book it starts from to the island of one you have not read.
 export type AtlasRoute = {
   id: string
   kind: 'next' | 'kept'
   fromId: string | null
   toId: string | null
+  // What the starting book is to the reader, such as "A book you loved".
+  fromLabel: string
   from: { id: string; title: string; coverUrl: string | null }
   to: { id: string; title: string; coverUrl: string | null }
 }
@@ -372,7 +374,7 @@ export function Atlas({
         {drawnRoutes
           .filter(({ route }) => route.kind === 'next')
           .flatMap(({ route, geometry }) => [
-            { key: `${route.id}:from`, at: geometry.start, book: route.from, route, role: 'A book you loved' },
+            { key: `${route.id}:from`, at: geometry.start, book: route.from, route, role: route.fromLabel },
             { key: `${route.id}:to`, at: geometry.end, book: route.to, route, role: route.toId ? 'Where it leads' : 'Somewhere new' },
           ])
           .map((pin) => (

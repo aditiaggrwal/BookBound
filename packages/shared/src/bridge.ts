@@ -81,6 +81,12 @@ export type BridgeEnd = {
   rating: number | null
 }
 
+// How the book a bridge starts from is introduced. Readers can start from any book, not only ones they loved.
+export function anchorLabel(rating: number | null): string {
+  if (rating !== null && rating >= 5) return 'Your five-star'
+  return rating !== null && rating >= 4 ? 'A book you loved' : 'Where you started'
+}
+
 // A single book for the book panel on the map.
 export type BookDetail = {
   id: string

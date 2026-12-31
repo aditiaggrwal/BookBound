@@ -182,6 +182,7 @@ export async function bridgeAnchors(db: Database, userId: string) {
 }
 
 export type GenerateOptions = {
+  // Any book the reader asks about, whatever its shelf or rating. Leave out to start from one they loved.
   anchorBookId?: string
   // Leave out to use the reader's saved choice.
   source?: BridgeSource
@@ -199,19 +200,18 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   const library = await db.select().from(userBooks).where(eq(userBooks.userId, userId))
   const anchors = library.filter((entry) => entry.shelf === 'read' && (entry.rating ?? 0) >= ANCHOR_MIN_RATING)
 
-  let anchorEntry = options.anchorBookId ? anchors.find((entry) => entry.bookId === options.anchorBookId) : undefined
-  if (options.anchorBookId && !anchorEntry) throw new HttpError('Pick a book you have read and rated 4 or 5 stars.', 400)
-
   const anchorBooks = await loadBooks(db, userId, anchors.map((entry) => entry.bookId))
-  if (!anchorEntry) {
+  let anchorId = options.anchorBookId
+  if (!anchorId) {
     const usable = anchors.filter((entry) => ready(anchorBooks.get(entry.bookId)))
     const fives = usable.filter((entry) => (entry.rating ?? 0) >= 5)
     const pool = fives.length > 0 ? fives : usable
     if (pool.length === 0) return { bridge: null, message: 'Rate a book you have read 4 or 5 stars, and a bridge can start from it.' }
-    anchorEntry = pool[Math.floor(Math.random() * pool.length)]
+    anchorId = pool[Math.floor(Math.random() * pool.length)]!.bookId
   }
-  const anchor = anchorBooks.get(anchorEntry!.bookId)
-  if (!anchor || !ready(anchor)) {
+  const anchor = anchorBooks.get(anchorId) ?? (await loadBooks(db, userId, [anchorId])).get(anchorId)
+  if (!anchor) throw new HttpError('That book could not be found.', 404)
+  if (!ready(anchor)) {
     return { bridge: null, message: 'That book is still being tagged, or has too little published text to start a bridge.' }
   }
 

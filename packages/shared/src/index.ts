@@ -23,6 +23,7 @@ export type {
 } from './types'
 export {
   AVOID_AT,
+  anchorLabel,
   bridgeStatus,
   BRIDGE_AXES,
   BRIDGE_STATUSES,
