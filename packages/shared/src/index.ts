@@ -1,3 +1,5 @@
+export { editionsOf, editionTitle, sameBook } from './editions'
+export type { Titled } from './editions'
 export { authorListed, authorsMatch, catalogTitle, cleanIsbn, normalizeAuthor, normalizeTitle, titlesMatch, tokenOverlap } from './text'
 export { buildLands, isPlaceholderPhrase, landLinks, moodLandOf, placeUnread, visiblePaths } from './map'
 export type { LandLink, LinkBook, MapBookInput, MapLand, MapMember, MapTag } from './map'

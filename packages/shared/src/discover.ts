@@ -1,4 +1,5 @@
-import { normalizeAuthor, normalizeTitle } from './text'
+import { editionsOf } from './editions'
+import { normalizeAuthor } from './text'
 import { NEVER_AT } from './bridge'
 import type { Aversion } from './taste'
 import type { BookCandidate } from './types'
@@ -88,18 +89,6 @@ function jaccard(left: Set<string>, right: Set<string>): number {
   return shared / (left.size + right.size - shared)
 }
 
-function surname(author: string): string {
-  const parts = author.toLowerCase().normalize('NFKD').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean)
-  return parts[parts.length - 1] ?? ''
-}
-
-function sharesSurname(left: string[], right: string[]): boolean {
-  const names = new Set(left.map(surname).filter((name) => name.length > 1))
-  return right.some((author) => names.has(surname(author)))
-}
-
-const titleAuthor = (title: string, authors: string[]) => `${normalizeTitle(title)}|${normalizeAuthor(authors[0] ?? '')}`
-
 // Merges Open Library search hits into one ranked list of books the reader does not own. A book found by several
 // searches, near the top of each, and sharing subject headings with the anchor ranks first. Nothing here is
 // tagged yet, so this only decides which few are worth tagging. Authors the reader has only disliked sink.
@@ -108,13 +97,7 @@ export function rankDiscoveries(
   context: { anchor: { title: string; authors: string[]; subjects: string[]; language: string | null }; owned: OwnedBook[]; limit: number; aversion?: Aversion },
 ): ScoredDiscovery[] {
   const ownedKeys = new Set(context.owned.map((book) => book.openLibraryKey).filter((key): key is string => Boolean(key)))
-  const ownedTitles = new Set(context.owned.map((book) => titleAuthor(book.title, book.authors)))
-  const ownedByTitle = new Map<string, string[][]>()
-  for (const book of context.owned) {
-    const title = normalizeTitle(book.title)
-    ownedByTitle.set(title, [...(ownedByTitle.get(title) ?? []), book.authors])
-  }
-  ownedTitles.add(titleAuthor(context.anchor.title, context.anchor.authors))
+  const alreadyHas = editionsOf([...context.owned, context.anchor])
   const anchorAuthors = new Set(context.anchor.authors.map(normalizeAuthor))
   const anchorWords = words(specificSubjects(context.anchor.subjects))
 
@@ -123,9 +106,7 @@ export function rankDiscoveries(
     const book = hit.candidate
     const key = book.openLibraryKey
     if (!key || book.authors.length === 0) continue
-    if (ownedKeys.has(key) || ownedTitles.has(titleAuthor(book.title, book.authors))) continue
-    // The same title by an author spelled another way ("J.R.R." or "J. R. R.") is usually the same book.
-    if (ownedByTitle.get(normalizeTitle(book.title))?.some((names) => sharesSurname(names, book.authors))) continue
+    if (ownedKeys.has(key) || alreadyHas(book)) continue
     if (NOT_A_BOOK.test(book.title)) continue
     if (context.anchor.language && book.language && book.language !== context.anchor.language) continue
     const aversion = context.aversion?.(book) ?? 0
