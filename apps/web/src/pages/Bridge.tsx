@@ -256,7 +256,7 @@ function BridgeCard({
     <Card>
       {bridge.looser ? <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">A looser link</p> : null}
       <div className="grid gap-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
-        <End label="You loved" end={bridge.anchor} />
+        <End label={(bridge.anchor.rating ?? 0) >= 4 ? 'You loved' : 'Starting from'} end={bridge.anchor} />
         <span className="hidden font-serif text-3xl text-amber sm:block" aria-hidden="true">
           →
         </span>

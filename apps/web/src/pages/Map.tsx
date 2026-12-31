@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { BookDetail, BridgeView, DismissReason } from '@bookbound/shared'
+import { anchorLabel, type BookDetail, type BridgeView, type DismissReason } from '@bookbound/shared'
 import { Atlas } from '../components/Atlas'
 import { DismissReasons } from '../components/DismissReasons'
 import { Cover, Notice, OpenBookIcon } from '../components/ui'
@@ -60,6 +60,9 @@ type MapPayload = {
 
 type Waiting = { bridge: BridgeView | null; message?: string }
 
+// Where the reader was before they opened a book or a suggestion, so Back returns to the same place in the list.
+type Step = { routeId: string | null; bookId: string | null; label: string; scroll: number; pageScroll: number; focus: Element | null }
+
 // Kept bridges are counted on their islands, and drawn only when one of those islands is open. The panel lists
 // them all; the map draws the latest few so a busy island stays readable.
 const DRAWN_KEPT = 8
@@ -75,6 +78,13 @@ export function MapPage() {
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null)
   const [waiting, setWaiting] = useState<Waiting | null>(null)
   const [kept, setKept] = useState<BridgeView[]>([])
+  // Bridges the reader asked for from a book they opened, during this visit.
+  const [suggested, setSuggested] = useState<BridgeView[]>([])
+  const [trail, setTrail] = useState<Step[]>([])
+  const pageRef = useRef<HTMLDivElement>(null)
+  const asideRef = useRef<HTMLElement>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
+  const returning = useRef<Step | null>(null)
 
   useEffect(() => {
     void api<MapPayload>('/api/map')
@@ -88,24 +98,21 @@ export function MapPage() {
       .catch(() => setKept([]))
   }, [])
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      setSelectedIds([])
-      setSelectedLinkId(null)
-      setSelectedRouteId(null)
-      setSelectedBookId(null)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-
   const clear = () => {
+    setTrail([])
     setSelectedIds([])
     setSelectedLinkId(null)
     setSelectedRouteId(null)
     setSelectedBookId(null)
   }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') clear()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const lands = payload?.lands ?? []
   const links = payload?.links ?? []
@@ -120,23 +127,65 @@ export function MapPage() {
         ) ?? null
       : null
   const selectedLink = links.find((link) => link.id === selectedLinkId && link.unknown) ?? null
-  // Only what the reader asked about is drawn besides bridges: the pair they picked, or the fog they opened.
-  const shown = [...(pair ? [pair] : []), ...(selectedLink ? [selectedLink] : [])]
   const changes = useNewChanges(payload?.changes ?? [])
 
   const next = waiting?.bridge ?? null
   const tucked = kept.filter((bridge) => bridge.id !== next?.id)
-  const selectedBridge = [...(next ? [next] : []), ...tucked].find((bridge) => bridge.id === selectedRouteId) ?? null
+  const selectedBridge = [...(next ? [next] : []), ...tucked, ...suggested].find((bridge) => bridge.id === selectedRouteId) ?? null
+  const isSuggestion =
+    selectedBridge !== null && suggested.some((bridge) => bridge.id === selectedBridge.id) && !kept.some((bridge) => bridge.id === selectedBridge.id)
+  // Only what the reader asked about is drawn besides bridges: the pair they picked, or the fog they opened.
+  const shown = selectedBridge ? [] : [...(pair ? [pair] : []), ...(selectedLink ? [selectedLink] : [])]
+  // A list stays open underneath a book or suggestion opened from it, but the map then shows the bridge alone.
+  const litIds = selectedBridge ? [] : selected.map((land) => land.id)
   const openLand = selected.length === 1 ? selected[0]! : null
   const landBridges = openLand ? tucked.filter((bridge) => touches(bridge, openLand.id)) : []
-  // The next bridge is always drawn. A kept one comes out when it, or an island it touches, is open.
+  // The next bridge is drawn unless a suggestion is open. A kept one comes out when it, or an island it touches, is open.
   const bridges = [
-    ...(next ? [next] : []),
-    ...landBridges.slice(0, DRAWN_KEPT),
-    ...(selectedBridge && selectedBridge.id !== next?.id ? [selectedBridge] : []),
+    ...(next && !isSuggestion ? [next] : []),
+    ...(selectedBridge ? [] : landBridges.slice(0, DRAWN_KEPT)),
+    ...(selectedBridge && (isSuggestion || selectedBridge.id !== next?.id) ? [selectedBridge] : []),
   ]
 
+  // Goes one step deeper from what is open now, remembering the way back.
+  const step = (label: string, to: { routeId: string | null; bookId: string | null }) => {
+    const here: Step = {
+      routeId: selectedRouteId,
+      bookId: selectedBookId,
+      label,
+      scroll: asideRef.current?.scrollTop ?? 0,
+      pageScroll: pageRef.current?.scrollTop ?? 0,
+      focus: document.activeElement,
+    }
+    setTrail((current) => [...current, here])
+    setSelectedRouteId(to.routeId)
+    setSelectedBookId(to.bookId)
+  }
+  const back = () => {
+    const last = trail[trail.length - 1]
+    if (!last) return clear()
+    returning.current = last
+    setTrail(trail.slice(0, -1))
+    setSelectedRouteId(last.routeId)
+    setSelectedBookId(last.bookId)
+  }
+  const openBook = (bookId: string) => {
+    const from = selectedBridge ? 'the bridge' : selectedLink ? 'The Unknown' : selected.map((land) => land.name).join(' and ')
+    step(from, { routeId: selectedRouteId, bookId })
+  }
+  const openSuggestion = (bridge: BridgeView) => {
+    setSuggested((current) => [...current.filter((item) => item.id !== bridge.id), bridge])
+    step(bridge.anchor.title, { routeId: bridge.id, bookId: null })
+  }
+  // Another book from the same starting point, leaving out the ones already shown.
+  const suggestAnother = (bridge: BridgeView) =>
+    suggestFrom(
+      bridge.anchor.bookId,
+      suggested.filter((item) => item.anchor.bookId === bridge.anchor.bookId).map((item) => item.target.bookId),
+    )
+
   const showBridge = (id: string) => {
+    setTrail([])
     setSelectedIds([])
     setSelectedLinkId(null)
     setSelectedBookId(null)
@@ -144,6 +193,8 @@ export function MapPage() {
   }
   // A cover pin opens the book, and its route stays lit so it's clear which bridge the book belongs to.
   const showBook = (bookId: string, routeId: string) => {
+    if (selectedBridge?.id === routeId && !selectedBookId) return openBook(bookId)
+    setTrail([])
     setSelectedIds([])
     setSelectedLinkId(null)
     setSelectedRouteId(routeId)
@@ -163,12 +214,14 @@ export function MapPage() {
   }
 
   const selectPair = (a: string, b: string) => {
+    setTrail([])
     setSelectedLinkId(null)
     setSelectedRouteId(null)
     setSelectedBookId(null)
     setSelectedIds([a, b])
   }
   const selectLand = (id: string) => {
+    setTrail([])
     setSelectedLinkId(null)
     setSelectedRouteId(null)
     setSelectedBookId(null)
@@ -177,38 +230,72 @@ export function MapPage() {
 
   // Whatever the reader opened on the map is shown in the side column, so the map itself is never covered.
   let detail: ReactNode = null
-  if (selectedBridge && selectedBookId) {
+  if (selectedBookId) {
     detail = (
       <BookPanel
         key={selectedBookId}
         bookId={selectedBookId}
-        bridgeTitle={`${selectedBridge.anchor.title} → ${selectedBridge.target.title}`}
-        onShowBridge={() => showBridge(selectedBridge.id)}
+        // Opened from the bridge itself, Back already leads there.
+        bridge={trail.length === 0 ? selectedBridge : null}
+        onShowBridge={showBridge}
+        onSuggested={openSuggestion}
       />
     )
   } else if (selectedBridge) {
     detail = (
       <BridgePanel
+        key={selectedBridge.id}
         bridge={selectedBridge}
-        isNext={selectedBridge.id === next?.id}
+        role={isSuggestion ? 'suggestion' : selectedBridge.id === next?.id ? 'next' : 'kept'}
         onKeep={keep}
         onReplaced={replaceNext}
+        findAnother={() => suggestAnother(selectedBridge)}
+        onAnother={(bridge) => {
+          setSuggested((current) => [...current.filter((item) => item.id !== bridge.id), bridge])
+          setSelectedRouteId(bridge.id)
+        }}
+        onOpenBook={openBook}
         onRemoved={(id) => {
           setKept((current) => current.filter((item) => item.id !== id))
-          setSelectedRouteId(null)
+          setSuggested((current) => current.filter((item) => item.id !== id))
+          back()
         }}
       />
     )
-  } else if (selected.length > 0 || selectedLink) {
-    detail = <SelectionPanel selected={selected} pair={pair} link={selectedLink} links={links} bridges={landBridges} onSelectLand={selectLand} onSelectPair={selectPair} onShowBridge={showBridge} />
   }
+  // Kept in place under an opened book, so Back finds the list as the reader left it.
+  const list =
+    selected.length > 0 || selectedLink ? (
+      <div hidden={detail !== null}>
+        <SelectionPanel
+          selected={selected}
+          pair={pair}
+          link={selectedLink}
+          links={links}
+          bridges={landBridges}
+          onSelectLand={selectLand}
+          onSelectPair={selectPair}
+          onShowBridge={showBridge}
+          onOpenBook={openBook}
+        />
+      </div>
+    ) : null
 
-  const asideRef = useRef<HTMLElement>(null)
-  const hasDetail = detail !== null
+  const hasDetail = detail !== null || list !== null
   useEffect(() => {
     // Below the wide layout the side column sits under the map: bring a newly opened detail into view.
     const aside = asideRef.current
     if (!aside) return
+    const last = returning.current
+    returning.current = null
+    if (last) {
+      aside.scrollTop = last.scroll
+      if (pageRef.current) pageRef.current.scrollTop = last.pageScroll
+      if (last.focus instanceof HTMLElement && last.focus.isConnected) last.focus.focus({ preventScroll: true })
+      return
+    }
+    // The button the reader pressed is gone, so keyboard and screen reader users carry on from Back.
+    if (trail.length > 0) backRef.current?.focus({ preventScroll: true })
     // Each newly opened detail starts at its top.
     aside.scrollTop = 0
     if (!hasDetail || window.matchMedia('(min-width: 1280px)').matches) return
@@ -216,7 +303,7 @@ export function MapPage() {
   }, [hasDetail, selectedIds.join('|'), selectedLinkId, selectedRouteId, selectedBookId])
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-auto px-3 pb-3 sm:px-4 xl:flex-row xl:overflow-hidden">
+    <div ref={pageRef} className="flex h-full flex-col gap-3 overflow-auto px-3 pb-3 sm:px-4 xl:flex-row xl:overflow-hidden">
       <section
         aria-label="Your reading atlas"
         className="relative min-h-[26rem] shrink-0 overflow-hidden rounded-2xl border border-[#c9d2dc]/20 sm:min-h-[34rem] xl:min-h-0 xl:flex-1"
@@ -234,14 +321,16 @@ export function MapPage() {
               bridges: tucked.filter((bridge) => touches(bridge, land.id)).length,
             }))}
             unknown={(payload.unknown ?? []).map((land) => ({ id: land.id, name: land.name, x: land.x, y: land.y }))}
-            selectedIds={selected.map((land) => land.id)}
+            selectedIds={litIds}
             onSelect={(id) => {
+              setTrail([])
               setSelectedLinkId(null)
               setSelectedRouteId(null)
               setSelectedBookId(null)
               setSelectedIds((current) => {
                 // A click opens one land; comparing two goes through the land's "Shares books with" list.
-                if (current.length === 1 && current[0] === id) return []
+                // With a book open on top of its land, the click goes back to that land instead of closing it.
+                if (current.length === 1 && current[0] === id && trail.length === 0) return []
                 return [id]
               })
             }}
@@ -259,6 +348,7 @@ export function MapPage() {
             onSelectUnknown={(id) => {
               const link = links.find((item) => item.unknown && item.toLandId === id)
               if (!link) return
+              setTrail([])
               setSelectedIds([])
               setSelectedRouteId(null)
               setSelectedBookId(null)
@@ -266,7 +356,8 @@ export function MapPage() {
             }}
             routes={bridges.map((bridge) => ({
               id: bridge.id,
-              kind: bridge.id === next?.id ? 'next' : 'kept',
+              kind: bridge.id === next?.id || (isSuggestion && bridge.id === selectedBridge?.id) ? 'next' : 'kept',
+              fromLabel: anchorLabel(bridge.anchor.rating),
               fromId: bridge.anchor.landId,
               toId: bridge.target.landId,
               from: { id: bridge.anchor.bookId, title: bridge.anchor.title, coverUrl: bridge.anchor.coverUrl },
@@ -324,18 +415,22 @@ export function MapPage() {
       <aside
         ref={asideRef}
         aria-label={hasDetail ? 'Details' : 'Your next steps'}
-        className="grid shrink-0 scroll-mt-3 items-start gap-3 md:grid-cols-2 xl:flex xl:w-[23.5rem] xl:flex-col xl:items-stretch xl:overflow-auto"
+        // Under the map, an open detail fills the screen, so it can scroll to the top even while its book loads.
+        className={`${hasDetail ? 'min-h-full content-start xl:min-h-0' : ''} grid shrink-0 scroll-mt-3 items-start gap-3 md:grid-cols-2 xl:flex xl:w-[23.5rem] xl:flex-col xl:items-stretch xl:overflow-auto`}
       >
         {hasDetail ? (
           <SideCard className="md:col-span-2">
             <button
+              ref={backRef}
               type="button"
-              onClick={clear}
-              className="-ml-2 -mt-2 mb-2 flex min-h-9 items-center gap-1.5 rounded-full px-2 text-sm text-[#c9d2dc] hover:bg-white/5 hover:text-white"
+              onClick={back}
+              className="-ml-2 -mt-2 mb-2 flex min-h-9 max-w-full items-center gap-1.5 rounded-full px-2 text-sm text-[#c9d2dc] hover:bg-white/5 hover:text-white"
             >
-              <span aria-hidden="true">←</span> Back to overview
+              <span aria-hidden="true">←</span>
+              <span className="truncate">Back to {trail[trail.length - 1]?.label ?? 'overview'}</span>
             </button>
             {detail}
+            {list}
           </SideCard>
         ) : (
           <>
@@ -519,17 +614,43 @@ function NextBridgeCard({
   )
 }
 
+function suggestFrom(anchorBookId: string, skip: string[] = []) {
+  return api<Waiting>('/api/bridges', { method: 'POST', body: JSON.stringify({ anchorBookId, skip }) })
+}
+
+// Whether the component is still on screen, for requests that can outlast it.
+function useLive() {
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+  return live
+}
+
+const SEARCHING = 'This can take up to half a minute if it needs to look beyond the books it knows.'
+
 function BridgePanel({
   bridge,
-  isNext,
+  role,
   onKeep,
   onReplaced,
+  findAnother,
+  onAnother,
+  onOpenBook,
   onRemoved,
 }: {
   bridge: BridgeView
-  isNext: boolean
+  // The one waiting bridge, one the reader asked for from a book, or one they kept.
+  role: 'next' | 'suggestion' | 'kept'
   onKeep: (bridge: BridgeView) => void
   onReplaced: (result: Waiting) => void
+  // For a suggestion: looks for another book from the same one.
+  findAnother: () => Promise<Waiting>
+  onAnother: (bridge: BridgeView) => void
+  onOpenBook: (bookId: string) => void
   onRemoved: (id: string) => void
 }) {
   const [busy, setBusy] = useState<null | 'keep' | 'next' | 'dismiss' | 'remove'>(null)
@@ -537,11 +658,8 @@ function BridgePanel({
   const [confirming, setConfirming] = useState(false)
   // Turned down, and waiting for an optional reason before the next bridge is looked for.
   const [turnedDown, setTurnedDown] = useState(false)
-  useEffect(() => {
-    setError(null)
-    setConfirming(false)
-    setTurnedDown(false)
-  }, [bridge.id])
+  const live = useLive()
+  const open = role !== 'kept'
   const kept = bridge.status === 'saved' || bridge.status === 'crossed'
 
   async function run(action: 'keep' | 'next' | 'dismiss' | 'remove', reason: DismissReason | null = null) {
@@ -558,7 +676,13 @@ function BridgePanel({
         if (action === 'dismiss' || reason) await api(`/api/bridges/${bridge.id}/dismiss`, { method: 'POST', body: JSON.stringify({ reason }) })
         // The reason shapes what comes next, so the next bridge waits for it.
         if (action === 'dismiss') setTurnedDown(true)
-        else onReplaced(await api<Waiting>(`/api/bridges/${bridge.id}/next`, { method: 'POST' }))
+        else if (role === 'suggestion') {
+          const result = await findAnother()
+          // The reader may have moved on while it looked.
+          if (!live.current) return
+          if (result.bridge) onAnother(result.bridge)
+          else setError(result.message ?? 'No other book connects to this one yet.')
+        } else onReplaced(await api<Waiting>(`/api/bridges/${bridge.id}/next`, { method: 'POST' }))
       }
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'That did not work. Try again.')
@@ -568,26 +692,35 @@ function BridgePanel({
   }
 
   const ends = [
-    { key: 'from', label: bridge.anchor.rating && bridge.anchor.rating >= 5 ? 'Your five-star' : 'A book you loved', end: bridge.anchor },
+    { key: 'from', label: anchorLabel(bridge.anchor.rating), end: bridge.anchor },
     { key: 'to', label: bridge.target.onShelf || kept ? 'On your to-read shelf' : 'New to you', end: bridge.target },
   ]
   return (
     <div>
-      <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{isNext ? 'Your next bridge' : kept ? 'A bridge you kept' : 'A bridge'}</p>
-      <ol className="mt-3 space-y-3">
+      <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{role === 'next' ? 'Your next bridge' : role === 'suggestion' ? 'A suggestion' : kept ? 'A bridge you kept' : 'A bridge'}</p>
+      <ol className="mt-2 space-y-1">
         {ends.map((item) => (
-          <li key={item.key} className="flex items-center gap-3">
-            <span className="shrink-0 [&>*]:!h-16 [&>*]:!w-11">
-              <Cover url={item.end.coverUrl} title={item.end.title} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-[10px] font-medium uppercase tracking-[0.14em] text-[#93a3b5]">{item.label}</span>
-              <span className="block font-serif text-[1.05rem] leading-tight text-white">{item.end.title}</span>
-              <span className="block truncate text-sm text-[#c9d2dc]">
-                {item.end.authors.join(', ')}
-                {item.end.land ? ` · ${item.end.toward ? 'toward ' : ''}${item.end.land}` : ''}
+          <li key={item.key}>
+            <button
+              type="button"
+              onClick={() => onOpenBook(item.end.bookId)}
+              className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-xl p-2 text-left hover:bg-white/5"
+            >
+              <span className="shrink-0 [&>*]:!h-16 [&>*]:!w-11">
+                <Cover url={item.end.coverUrl} title={item.end.title} />
               </span>
-            </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[10px] font-medium uppercase tracking-[0.14em] text-[#93a3b5]">{item.label}</span>
+                <span className="block font-serif text-[1.05rem] leading-tight text-white">{item.end.title}</span>
+                <span className="block truncate text-sm text-[#c9d2dc]">
+                  {item.end.authors.join(', ')}
+                  {item.end.land ? ` · ${item.end.toward ? 'toward ' : ''}${item.end.land}` : ''}
+                </span>
+              </span>
+              <span aria-hidden="true" className="shrink-0 text-[#93a3b5]">
+                ›
+              </span>
+            </button>
           </li>
         ))}
       </ol>
@@ -603,7 +736,8 @@ function BridgePanel({
       ) : null}
       {bridge.looser ? <p className="mt-2 text-xs text-[#93a3b5]">A looser link than most.</p> : null}
       {error ? <p className="mt-3 text-sm text-amber">{error}</p> : null}
-      {isNext && turnedDown ? (
+      {busy === 'next' && role === 'suggestion' ? <p className="mt-3 text-sm text-[#93a3b5]">{SEARCHING}</p> : null}
+      {open && turnedDown ? (
         <div className="mt-5">
           <p className="mb-3 text-sm text-[#dfe6ee]">
             What put you off? <span className="text-[#93a3b5]">Optional.</span>
@@ -615,10 +749,10 @@ function BridgePanel({
             disabled={busy !== null}
             className="mt-3 min-h-11 w-full rounded-full border border-[#c9d2dc]/35 px-4 text-sm text-cream hover:border-amber disabled:opacity-70"
           >
-            {busy === 'next' ? 'Finding…' : 'Skip, show the next bridge'}
+            {busy === 'next' ? 'Finding…' : role === 'suggestion' ? 'Skip, suggest another' : 'Skip, show the next bridge'}
           </button>
         </div>
-      ) : isNext ? (
+      ) : open ? (
         <div className="mt-5 grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -692,16 +826,39 @@ const MOOD_AXES = [
 
 function BookPanel({
   bookId,
-  bridgeTitle,
+  bridge,
   onShowBridge,
+  onSuggested,
 }: {
   bookId: string
-  bridgeTitle: string
-  onShowBridge: () => void
+  // The bridge this book was opened from, when there is one to go to.
+  bridge: BridgeView | null
+  onShowBridge: (id: string) => void
+  onSuggested: (bridge: BridgeView) => void
 }) {
   const [book, setBook] = useState<BookDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [more, setMore] = useState(false)
+  const [finding, setFinding] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const live = useLive()
+
+  async function suggest() {
+    setFinding(true)
+    setNote(null)
+    try {
+      const result = await suggestFrom(bookId)
+      // The reader may have opened something else while it looked.
+      if (!live.current) return
+      if (result.bridge) onSuggested(result.bridge)
+      else setNote(result.message ?? 'Nothing connects to this book yet.')
+    } catch (caught) {
+      setNote(caught instanceof ApiError ? caught.message : 'A suggestion could not be found. Try again.')
+    } finally {
+      setFinding(false)
+    }
+  }
+
   useEffect(() => {
     let live = true
     api<{ book: BookDetail }>(`/api/books/${bookId}`)
@@ -750,6 +907,17 @@ function BookPanel({
               ) : null}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void suggest()}
+            disabled={finding}
+            className="mt-4 min-h-11 w-full rounded-full bg-amber px-5 text-sm font-medium text-ink hover:bg-amber-deep disabled:opacity-70"
+          >
+            {finding ? 'Finding a book…' : 'Suggest a book from this one'}
+          </button>
+          <p aria-live="polite" className={finding ? 'mt-2 text-sm text-[#93a3b5]' : note ? 'mt-2 text-sm text-amber' : 'sr-only'}>
+            {finding ? SEARCHING : note}
+          </p>
           {MOOD_AXES.some((axis) => book.moods[axis.key].length > 0) ? (
             <dl className="mt-4 space-y-2">
               {MOOD_AXES.filter((axis) => book.moods[axis.key].length > 0).map((axis) => (
@@ -778,19 +946,21 @@ function BookPanel({
           ) : null}
         </>
       ) : null}
-      <button
-        type="button"
-        onClick={onShowBridge}
-        className="mt-4 flex min-h-10 w-full items-center justify-between gap-3 rounded-xl border border-[#ffd79a]/25 px-3 text-left text-sm text-[#dfe6ee] hover:border-amber"
-      >
-        <span className="min-w-0 truncate">
-          <span className="text-[#93a3b5]">Bridge · </span>
-          {bridgeTitle}
-        </span>
-        <span aria-hidden="true" className="text-amber">
-          →
-        </span>
-      </button>
+      {bridge ? (
+        <button
+          type="button"
+          onClick={() => onShowBridge(bridge.id)}
+          className="mt-4 flex min-h-10 w-full items-center justify-between gap-3 rounded-xl border border-[#ffd79a]/25 px-3 text-left text-sm text-[#dfe6ee] hover:border-amber"
+        >
+          <span className="min-w-0 truncate">
+            <span className="text-[#93a3b5]">Bridge · </span>
+            {bridge.anchor.title} → {bridge.target.title}
+          </span>
+          <span aria-hidden="true" className="text-amber">
+            →
+          </span>
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -804,6 +974,7 @@ function SelectionPanel({
   onSelectLand,
   onSelectPair,
   onShowBridge,
+  onOpenBook,
 }: {
   selected: MapLand[]
   pair: LandLink | null
@@ -814,6 +985,7 @@ function SelectionPanel({
   onSelectLand: (id: string) => void
   onSelectPair: (a: string, b: string) => void
   onShowBridge: (id: string) => void
+  onOpenBook: (bookId: string) => void
 }) {
   if (link) {
     return (
@@ -822,6 +994,7 @@ function SelectionPanel({
         title={`Toward ${link.toLand}`}
         note={`Unread books that lean ${link.toLand}. You have not read enough of that mood for a land yet. They share a thread with ${link.fromLand}.`}
         books={link.books}
+        onOpen={onOpenBook}
         total={link.bookCount}
       />
     )
@@ -835,6 +1008,7 @@ function SelectionPanel({
           title={`${first.name} and ${second.name}`}
           note={pair ? `${pair.bookCount} ${pair.bookCount === 1 ? 'book' : 'books'} in common` : 'These lands do not share a book.'}
           books={pair?.books ?? []}
+          onOpen={onOpenBook}
           total={pair?.bookCount}
         />
         <div className="mt-4 flex flex-wrap gap-2 border-t border-white/10 pt-4">
@@ -866,11 +1040,12 @@ function SelectionPanel({
         title={land.name}
         note={`${land.books.length} read${land.unread.length > 0 ? ` · ${land.unread.length} to read` : ''}`}
         books={land.books}
+        onOpen={onOpenBook}
         lead={bridges.length > 0 ? <LandBridges bridges={bridges} onShow={onShowBridge} /> : null}
       />
       {land.unread.length > 0 ? (
         <div className="mt-5 border-t border-white/10 pt-4">
-          <BookList eyebrow="In the mist" title={`${land.unread.length} to read`} books={land.unread} compact />
+          <BookList eyebrow="In the mist" title={`${land.unread.length} to read`} books={land.unread} onOpen={onOpenBook} compact />
         </div>
       ) : null}
       {neighbours.length > 0 ? (
@@ -949,6 +1124,7 @@ function BookList({
   books,
   total,
   lead,
+  onOpen,
   compact = false,
 }: {
   eyebrow: string
@@ -959,6 +1135,7 @@ function BookList({
   total?: number
   // Shown between the title and the books.
   lead?: ReactNode
+  onOpen: (bookId: string) => void
   compact?: boolean
 }) {
   const [all, setAll] = useState(false)
@@ -971,15 +1148,26 @@ function BookList({
       {note ? <p className="mt-1 text-sm text-muted">{note}</p> : null}
       {lead}
       {shown.length > 0 ? (
-        <ul className="mt-3 space-y-3">
+        <ul className="mt-2 space-y-1">
           {shown.map((book) => (
-            <li key={book.bookId} className="flex gap-3">
-              <Cover url={book.coverUrl} title={book.title} />
-              <div className="min-w-0">
-                <p className="font-serif leading-tight text-white">{book.title}</p>
-                <p className="text-sm text-muted">{book.authors.join(', ')}</p>
-                {book.phrase ? <p className="mt-1 text-sm text-[#c4a36a]">{book.phrase}</p> : null}
-              </div>
+            <li key={book.bookId}>
+              <button
+                type="button"
+                onClick={() => onOpen(book.bookId)}
+                className="group -mx-2 flex w-[calc(100%+1rem)] gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-white/5"
+              >
+                <span className="shrink-0">
+                  <Cover url={book.coverUrl} title={book.title} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-serif leading-tight text-white group-hover:text-[#e9c48c]">{book.title}</span>
+                  <span className="block text-sm text-muted">{book.authors.join(', ')}</span>
+                  {book.phrase ? <span className="mt-1 block text-sm text-[#c4a36a]">{book.phrase}</span> : null}
+                </span>
+                <span aria-hidden="true" className="shrink-0 self-center text-[#93a3b5]">
+                  ›
+                </span>
+              </button>
             </li>
           ))}
         </ul>
