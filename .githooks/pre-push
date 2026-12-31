@@ -1,6 +1,22 @@
 #!/bin/sh
-# Runs typecheck and tests before every push. Skip once with: git push --no-verify
-set -e
+# Runs typecheck and tests before every push, and blocks the push if either fails.
+# On macOS a failure also shows a desktop notification. Skip once with: git push --no-verify
+
 echo "pre-push: running typecheck and tests (skip with --no-verify)"
-pnpm typecheck
-pnpm test
+
+failed=""
+pnpm typecheck || failed="typecheck"
+if ! pnpm test; then
+  if [ -n "$failed" ]; then failed="$failed and tests"; else failed="tests"; fi
+fi
+
+[ -z "$failed" ] && exit 0
+
+echo ""
+echo "pre-push: push blocked because $failed failed. See the output above."
+
+if [ "$(uname)" = "Darwin" ] && command -v osascript >/dev/null 2>&1; then
+  osascript -e "display notification \"Push blocked: $failed failed.\" with title \"BookBound\" sound name \"Basso\"" >/dev/null 2>&1 || true
+fi
+
+exit 1
