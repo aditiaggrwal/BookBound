@@ -64,8 +64,8 @@ export type {
   RankedCandidate,
   WordWeight,
 } from './bridge'
-export { buildAversion, DISMISS_REASONS, isDismissReason, LOW_RATING, NOT_NOW_DAYS, qualityOf, tasteValue } from './taste'
-export type { Aversion, DismissReason, Steering, TasteBook, TasteSignal, TurnedDownFor } from './taste'
+export { buildAppeal, buildAversion, DISMISS_REASONS, isDismissReason, LOW_RATING, NOT_NOW_DAYS, qualityOf, tasteValue } from './taste'
+export type { Appeal, Aversion, DismissReason, Steering, TasteBook, TasteSignal, TurnedDownFor } from './taste'
 export {
   BIOMES,
   borderLinks,

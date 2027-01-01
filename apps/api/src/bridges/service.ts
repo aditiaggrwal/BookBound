@@ -3,6 +3,7 @@ import { bookEmbeddings, bookTags, books, bridges, userBooks, users } from '@boo
 import type { Database } from '@bookbound/db'
 import {
   bridgeStatus,
+  buildAppeal,
   buildAversion,
   candidateTier,
   commonnessWeight,
@@ -180,14 +181,14 @@ async function readerTaste(db: Database, userId: string): Promise<Taste> {
     if (row.reason === 'slow' || row.reason === 'dark') reasons[row.reason] += 1
     if (row.reason === 'author') reasons.authors.push(row.authors)
   }
-  // With nothing disliked there is no need to load what every rated book is like.
-  if (![...values.values()].some((value) => value < 0)) return { signals: [], reasons }
+  if (values.size === 0) return { signals: [], reasons }
+  const ratings = new Map(rated.map((entry) => [entry.bookId, entry.rating ?? undefined]))
   const rows = await db
     .select({ id: books.id, authors: books.authors, vector: bookEmbeddings.embedding, model: bookEmbeddings.model })
     .from(books)
     .leftJoin(bookEmbeddings, and(eq(bookEmbeddings.bookId, books.id), eq(bookEmbeddings.axis, 'combined')))
     .where(inArray(books.id, [...values.keys()]))
-  const signals = rows.map((row) => ({ value: values.get(row.id) ?? 0, authors: row.authors, vector: row.vector ?? undefined, vectorModel: row.model }))
+  const signals = rows.map((row) => ({ value: values.get(row.id) ?? 0, rating: ratings.get(row.id), authors: row.authors, vector: row.vector ?? undefined, vectorModel: row.model }))
   return { signals, reasons }
 }
 
@@ -280,6 +281,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   const measures = { weight, words: await wordWeight(db), scales: await closenessScales(db, anchor.vectorModel) }
   const taste = await readerTaste(db, userId)
   const aversion = buildAversion(taste.signals, taste.reasons, [...anchorBooks.values()])
+  const appeal = buildAppeal(taste.signals)
   const source = options.source ?? (await bridgeSource(db, userId))
 
   const fromShelf = () => {
@@ -306,7 +308,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
     let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready).filter((book) => !taken(book))
-    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, ...measures, aversion }).filter((candidate) => candidateTier(candidate) === 0)
+    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, ...measures, aversion, appeal }).filter((candidate) => candidateTier(candidate) === 0)
     if (source === 'discover' && solid.length < MIN_SOLID_CANDIDATES) {
       const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond, aversion })
       const fresh = found.ready.filter((id) => !pool.some((book) => book.id === id))
@@ -323,7 +325,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   for (const gather of order) {
     const { pool, exclude: excluded } = await gather()
     if (pool.length === 0) continue
-    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, ...measures, aversion }), surprise)
+    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, ...measures, aversion, appeal }), surprise)
     if (pick && (!best || candidateTier(pick) < candidateTier(best))) best = pick
     if (best && (candidateTier(best) === 0 || source === 'shelf')) break
   }

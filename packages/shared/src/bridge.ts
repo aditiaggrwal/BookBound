@@ -1,4 +1,4 @@
-import type { Aversion, DismissReason } from './taste'
+import type { Appeal, Aversion, DismissReason } from './taste'
 import type { TagAxis } from './types'
 
 export const BRIDGE_AXES: TagAxis[] = ['atmosphere', 'style', 'idea']
@@ -35,6 +35,8 @@ export const AVOID_AT = 0.5
 // An aversion this strong is the reader asking not to see an author, so the book is never offered.
 export const NEVER_AT = 1
 export const AVERSION_PENALTY = 0.25
+// How much a book like ones the reader rated highly gains, and one like those they rated under their average loses.
+export const APPEAL_WEIGHT = 0.5
 
 export type BridgeTag = {
   axis: string
@@ -318,7 +320,7 @@ export function candidateTier(candidate: Pick<RankedCandidate, 'looser' | 'avoid
 export function rankCandidates(
   anchor: BridgeBook,
   candidates: BridgeBook[],
-  options: Measures & { surprise?: number; exclude?: Iterable<string>; aversion?: Aversion } = {},
+  options: Measures & { surprise?: number; exclude?: Iterable<string>; aversion?: Aversion; appeal?: Appeal } = {},
 ): RankedCandidate[] {
   const excluded = new Set(options.exclude ?? [])
   return candidates
@@ -328,7 +330,8 @@ export function rankCandidates(
     .flatMap((candidate) => {
       const aversion = options.aversion?.(candidate.book) ?? 0
       if (aversion >= NEVER_AT) return []
-      return { ...candidate, score: candidate.score - AVERSION_PENALTY * aversion, avoid: aversion >= AVOID_AT }
+      const appeal = options.appeal?.(candidate.book) ?? 0
+      return { ...candidate, score: candidate.score - AVERSION_PENALTY * aversion + APPEAL_WEIGHT * appeal, avoid: aversion >= AVOID_AT }
     })
     .sort((a, b) => candidateTier(a) - candidateTier(b) || b.score - a.score || a.book.title.localeCompare(b.book.title))
 }

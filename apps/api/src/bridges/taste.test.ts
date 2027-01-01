@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AVOID_AT,
+  buildAppeal,
   buildAversion,
   pickBridge,
   qualityOf,
@@ -118,6 +119,40 @@ describe('reasons on "Not for me"', () => {
     expect(tasteValue(null, true, 'not-now')).toBeNull()
     expect(tasteValue(null, true, 'author')).toBeNull()
     expect(tasteValue(null, true, 'dark')).toBe(-0.25)
+  })
+})
+
+describe('buildAppeal', () => {
+  const rated = (rating: number, degrees: number, author?: string) => ({ ...signal(rating, degrees, author), rating })
+  const fives = [0, 2, 4, 6, 8].map((degrees) => rated(5, degrees))
+  const threes = [82, 84, 86, 88, 90].map((degrees) => rated(3, degrees))
+
+  it('favours books nearest to high ratings, and marks down those nearest to ratings under the average', () => {
+    const appeal = buildAppeal([...fives, ...threes])
+    expect(appeal(book('like-fives', 3))).toBeGreaterThan(0.3)
+    expect(appeal(book('like-threes', 87))).toBeLessThan(-0.3)
+  })
+
+  it('reads ratings against the reader: giving everything five stars says nothing', () => {
+    const appeal = buildAppeal([...fives, ...threes.map((item) => ({ ...item, rating: 5 }))])
+    expect(appeal(book('any', 3))).toBeCloseTo(0)
+  })
+
+  it('counts an author the reader rates highly', () => {
+    const appeal = buildAppeal([...fives.slice(1), rated(5, 45, 'Liked Writer'), ...threes])
+    expect(appeal(book('by', 45, 'Liked Writer'))).toBeGreaterThan(appeal(book('not-by', 45)))
+  })
+
+  it('says nothing from a few ratings, or from books only turned down', () => {
+    expect(buildAppeal(fives)(book('any', 3))).toBe(0)
+    expect(buildAppeal(Array.from({ length: 12 }, () => signal(null, 3)))(book('any', 3))).toBe(0)
+  })
+
+  it('lifts the better-liked of two books that match the anchor equally', () => {
+    const anchor = book('anchor', 45)
+    const pair = [book('a-threes', 87), book('b-fives', 3)]
+    expect(rankCandidates(anchor, pair)[0]?.book.id).toBe('a-threes')
+    expect(rankCandidates(anchor, pair, { appeal: buildAppeal([...fives, ...threes]) })[0]?.book.id).toBe('b-fives')
   })
 })
 
