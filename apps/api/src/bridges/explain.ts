@@ -7,6 +7,10 @@ import {
   type BridgeConnection,
 } from '@bookbound/shared'
 import { completeJson, resolveMode } from '@bookbound/shared/llm'
+import { withDeadline } from './deadline'
+
+// Retries included: past this, the explanation is put together from the tags instead.
+const EXPLAIN_BUDGET_MS = 6_000
 
 export const EXPLAIN_PROMPT = `You write the reason one book leads to another for BookBound. Return JSON only:
 {"explanation":"","cited":[""]}
@@ -40,7 +44,7 @@ export async function explainBridge(input: ExplainInput): Promise<Explanation> {
   const fallback = templateExplanation(input.anchor, input.target, input.connections, input.looser)
   if (resolveMode() === 'fixture') return { text: fallback.text, source: 'template' }
   try {
-    const raw = await completeJson(
+    const asked = completeJson(
       EXPLAIN_PROMPT,
       JSON.stringify({
         from: describe(input.anchor),
@@ -52,8 +56,10 @@ export async function explainBridge(input: ExplainInput): Promise<Explanation> {
         })),
         looser: input.looser,
       }),
-      { timeoutMs: 8_000 },
+      { timeoutMs: EXPLAIN_BUDGET_MS },
     )
+    const raw = await withDeadline(asked, EXPLAIN_BUDGET_MS, null)
+    if (raw === null) throw new Error('The explanation took too long.')
     const parsed = parseExplanation(raw)
     const text = input.looser && !/looser link/i.test(parsed.text) ? `A looser link. ${parsed.text}` : parsed.text
     // A phrase listed as cited but not used in the text makes no claim; the ones that are used are checked strictly.

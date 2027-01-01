@@ -16,13 +16,16 @@ import { completeJson, resolveMode } from '@bookbound/shared/llm'
 import { enrichBook } from '@bookbound/worker/enrich'
 import { extractJson } from '@bookbound/worker/tags'
 import { upsertBook } from '../import/service'
+import { withDeadline } from './deadline'
 
 const SEARCH_LIMIT = 20
 const SHORTLIST = 12
 // Tagging costs a model call and an embedding each, so only the few most promising finds are tagged per search.
 const TAG_PER_SEARCH = 3
-const SUBJECTS_BUDGET_MS = 8_000
-const DISCOVERY_BUDGET_MS = 15_000
+// The whole search, tagging included, keeps to this. Tagging that is not done by then joins the next bridge.
+const DISCOVERY_BUDGET_MS = 10_000
+const SUBJECTS_BUDGET_MS = 4_000
+const SEARCH_BUDGET_MS = 4_000
 const STRONGEST_TAGS = 6
 
 export const SUBJECTS_PROMPT = `You help BookBound search the Open Library catalog for books that feel like one a reader loved.
@@ -39,14 +42,6 @@ const SUBJECTS_SCHEMA = {
 }
 
 type Anchor = BridgeBook & { description: string | null }
-
-function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<T>((resolve) => {
-    timer = setTimeout(() => resolve(fallback), ms)
-  })
-  return Promise.race([work, late]).finally(() => clearTimeout(timer))
-}
 
 // The anchor's most telling tags: confident, and rare across the catalog. Atmosphere and idea lead, since
 // they say most about what a reader came for.
@@ -128,17 +123,17 @@ export async function discoverBooks(
   anchor: Anchor,
   options: { weight: PhraseWeight; exclude: Set<string>; aversion?: Aversion; budgetMs?: number },
 ): Promise<Discovery> {
+  const deadline = Date.now() + (options.budgetMs ?? DISCOVERY_BUDGET_MS)
   const [anchorRow] = await db.select({ subjects: books.subjects, language: books.language }).from(books).where(eq(books.id, anchor.id)).limit(1)
   const subjects = await tagSubjects(anchor, options.weight)
   const queries = discoveryQueries(subjects, anchorRow?.subjects ?? [])
   if (queries.length === 0) return { ready: [], searched: 0, tagging: 0 }
 
-  const results = await Promise.allSettled(queries.map((query) => searchOpenLibrary({ subject: query.subject, limit: SEARCH_LIMIT })))
-  const hits: DiscoveryHit[] = results.flatMap((result, index) => {
-    const query = queries[index]
-    if (result.status !== 'fulfilled' || !query) return []
-    return result.value.map((candidate, rank) => ({ candidate, query, rank }))
-  })
+  // A slow or failed search is left out, and the rest still count.
+  const results = await Promise.all(
+    queries.map((query) => withDeadline(searchOpenLibrary({ subject: query.subject, limit: SEARCH_LIMIT }).catch(() => []), SEARCH_BUDGET_MS, [])),
+  )
+  const hits: DiscoveryHit[] = queries.flatMap((query, index) => (results[index] ?? []).map((candidate, rank) => ({ candidate, query, rank })))
   const owned = await db
     .select({ id: books.id, title: books.title, authors: books.authors, openLibraryKey: books.openLibraryKey })
     .from(userBooks)
@@ -185,9 +180,12 @@ export async function discoverBooks(
     else if (state === 'new') toTag.push(id)
   }
 
-  const outcomes = toTag.map((id) => tagNow(db, id).then((outcome) => ({ id, outcome })))
-  const settled = await withDeadline(Promise.all(outcomes), options.budgetMs ?? DISCOVERY_BUDGET_MS, null)
-  for (const result of settled ?? []) if (result.outcome === 'tagged') ready.push(result.id)
+  // Each book has until the same deadline, so one slow book does not hold back the ones that are done.
+  const left = Math.max(0, deadline - Date.now())
+  const outcomes = await Promise.all(toTag.map((id) => withDeadline(tagNow(db, id), left, 'late' as const)))
+  toTag.forEach((id, index) => {
+    if (outcomes[index] === 'tagged') ready.push(id)
+  })
   console.log(
     `Discovery for ${anchor.title}: ${queries.map((query) => query.subject).join(', ')}; ${hits.length} results, ${shortlist.length} shortlisted, ${toTag.length} tagging, ${ready.length} ready`,
   )

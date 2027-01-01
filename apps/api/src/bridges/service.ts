@@ -6,6 +6,10 @@ import {
   buildAversion,
   candidateTier,
   commonnessWeight,
+  MIN_BOOKS_TO_COMPARE,
+  wordRarity,
+  type ClosenessScales,
+  type WordWeight,
   DEFAULT_SURPRISE,
   editionsOf,
   isPlaceholderPhrase,
@@ -110,6 +114,47 @@ async function phraseWeight(db: Database): Promise<PhraseWeight> {
   const weight = commonnessWeight(new Map(rows.map((row) => [row.phrase, row.books])), total?.books ?? 0)
   weightCache = { at: Date.now(), weight }
   return weight
+}
+
+let wordCache: { at: number; words: WordWeight } | null = null
+
+async function wordWeight(db: Database): Promise<WordWeight> {
+  if (wordCache && Date.now() - wordCache.at < WEIGHT_TTL_MS) return wordCache.words
+  const rows = await db
+    .select({ phrases: sql<string[]>`array_agg(distinct ${bookTags.phrase})` })
+    .from(bookTags)
+    .where(and(isNull(bookTags.userId), eq(bookTags.usable, true)))
+    .groupBy(bookTags.bookId)
+  const words = wordRarity(rows.map((row) => row.phrases.filter((phrase) => !isPlaceholderPhrase(phrase))))
+  wordCache = { at: Date.now(), words }
+  return words
+}
+
+const SCALE_SAMPLE = 200
+const scaleCache = new Map<string, { at: number; scales: ClosenessScales | undefined }>()
+
+// How alike books usually are, and how alike the closest ones are, for one embedding model. Measured over every
+// pair in a fixed sample of the catalog. Undefined while there are too few books to tell.
+async function closenessScales(db: Database, model: string | null | undefined): Promise<ClosenessScales | undefined> {
+  if (!model) return undefined
+  const cached = scaleCache.get(model)
+  if (cached && Date.now() - cached.at < WEIGHT_TTL_MS) return cached.scales
+  const rows = await db.execute<{ axis: string; usual: number; close: number; books: number }>(sql`
+    with sample as (
+      select axis, embedding, row_number() over (partition by axis order by md5(book_id)) as n
+      from book_embeddings where model = ${model}
+    )
+    select a.axis,
+      percentile_cont(0.5) within group (order by 1 - (a.embedding <=> b.embedding))::float8 as usual,
+      percentile_cont(0.999) within group (order by 1 - (a.embedding <=> b.embedding))::float8 as close,
+      max(b.n)::int as books
+    from sample a join sample b on a.axis = b.axis and a.n < b.n
+    where b.n <= ${SCALE_SAMPLE}
+    group by a.axis`)
+  const measured = rows.filter((row) => row.books >= MIN_BOOKS_TO_COMPARE)
+  const scales = measured.length > 0 ? (Object.fromEntries(measured.map((row) => [row.axis, { usual: row.usual, close: row.close }])) as ClosenessScales) : undefined
+  scaleCache.set(model, { at: Date.now(), scales })
+  return scales
 }
 
 function ready(book: LoadedBook | undefined): book is LoadedBook {
@@ -232,6 +277,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   const named = new Map((await titlesOf(db, [...new Set([...exclude, ...library.map((entry) => entry.bookId)])])).map((book) => [book.id, book]))
   const editions = (ids: Iterable<string>) => editionsOf([...ids].flatMap((id) => named.get(id) ?? []))
   const weight = await phraseWeight(db)
+  const measures = { weight, words: await wordWeight(db), scales: await closenessScales(db, anchor.vectorModel) }
   const taste = await readerTaste(db, userId)
   const aversion = buildAversion(taste.signals, taste.reasons, [...anchorBooks.values()])
   const source = options.source ?? (await bridgeSource(db, userId))
@@ -260,7 +306,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
     let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready).filter((book) => !taken(book))
-    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, weight, aversion }).filter((candidate) => candidateTier(candidate) === 0)
+    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, ...measures, aversion }).filter((candidate) => candidateTier(candidate) === 0)
     if (source === 'discover' && solid.length < MIN_SOLID_CANDIDATES) {
       const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond, aversion })
       const fresh = found.ready.filter((id) => !pool.some((book) => book.id === id))
@@ -277,7 +323,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   for (const gather of order) {
     const { pool, exclude: excluded } = await gather()
     if (pool.length === 0) continue
-    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, weight, aversion }), surprise)
+    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, ...measures, aversion }), surprise)
     if (pick && (!best || candidateTier(pick) < candidateTier(best))) best = pick
     if (best && (candidateTier(best) === 0 || source === 'shelf')) break
   }
