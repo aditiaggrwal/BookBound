@@ -136,7 +136,7 @@ export function BridgePage() {
       <div className="mt-6 space-y-4">
         {error ? <Notice tone="error">{error}</Notice> : null}
         {note ? <Notice>{note}</Notice> : null}
-        {busy && source === 'discover' ? <p className="text-sm text-muted">Looking beyond your library. Finding and reading new books can take up to half a minute.</p> : null}
+        {busy && source === 'discover' ? <p className="text-sm text-muted">Looking beyond your library. Finding and reading new books can take up to 20 seconds.</p> : null}
         {busy && !bridge ? <SkeletonRows /> : null}
         {id && !bridge && !error ? <SkeletonRows /> : null}
         {bridge ? (

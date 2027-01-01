@@ -37,12 +37,16 @@ export {
   countWords,
   DEFAULT_SURPRISE,
   MAX_EXPLANATION_WORDS,
+  MIN_BOOKS_TO_COMPARE,
   phraseOverlap,
   pickBridge,
   rankCandidates,
+  relativeCloseness,
   scoreCandidate,
+  tellingOverlap,
   templateExplanation,
   usableTags,
+  wordRarity,
 } from './bridge'
 export type {
   BookDetail,
@@ -53,9 +57,12 @@ export type {
   BridgeTag,
   BridgeVectors,
   BridgeView,
+  ClosenessScales,
   ExplanationCheck,
+  Measures,
   PhraseWeight,
   RankedCandidate,
+  WordWeight,
 } from './bridge'
 export { buildAversion, DISMISS_REASONS, isDismissReason, LOW_RATING, NOT_NOW_DAYS, qualityOf, tasteValue } from './taste'
 export type { Aversion, DismissReason, Steering, TasteBook, TasteSignal, TurnedDownFor } from './taste'

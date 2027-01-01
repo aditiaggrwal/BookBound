@@ -16,8 +16,19 @@ export const MAX_EXPLANATION_WORDS = 60
 const MAX_CONNECTIONS = 3
 // A pair of phrases counts as shared once they have this much word overlap (Jaccard over content words).
 const SHARED_OVERLAP = 0.34
-// Without a shared phrase, an axis this close in embedding space still counts as a real connection.
+// The same, when words are weighed by how telling they are: lower, because most words then count for little.
+const TELLING_OVERLAP = 0.25
+// Without a shared phrase, an axis this close in embedding space still counts as a real connection. Only used
+// when there are no closeness scales to read a similarity against.
 const STRONG_COSINE = 0.6
+// With scales, two books are a solid match when they are this far from an ordinary pair toward the closest ones.
+const SOLID_CLOSENESS = 0.6
+// How a book is written says less about whether it suits a reader than how it feels or what it is about.
+const STYLE_FACTOR = 0.8
+// Likeness as a whole matters most when the dial asks for the familiar, and not at all when it asks for the strange.
+const COMBINED_WEIGHT = 0.6
+// How much closer a book in the anchor's own land must be to win over the best one elsewhere.
+const HOME_MARGIN = 0.05
 // At or past this aversion a book is offered only when nothing else connects. One turned-down bridge, or several, never
 // reaches it alone; a book rated 2 stars or lower does when nothing the reader liked is as close.
 export const AVOID_AT = 0.5
@@ -170,6 +181,55 @@ export function usableTags(book: Pick<BridgeBook, 'tags'>, axis?: TagAxis): Brid
 // How much a phrase says about a book: 1 for a rare phrase, lower for one that many books carry.
 export type PhraseWeight = (phrase: string) => number
 
+// How telling a single word of a tag is: near 0 for one on most books ("narrative"), 1 for a rare one.
+export type WordWeight = (word: string) => number
+
+export function wordRarity(phrasesByBook: Iterable<Iterable<string>>): WordWeight {
+  const counts = new Map<string, number>()
+  let total = 0
+  for (const phrases of phrasesByBook) {
+    total += 1
+    const seen = new Set<string>()
+    for (const phrase of phrases) for (const word of words(phrase)) seen.add(word)
+    for (const word of seen) counts.set(word, (counts.get(word) ?? 0) + 1)
+  }
+  // With only a few books, how often a word turns up says nothing yet.
+  if (total < MIN_BOOKS_TO_COMPARE) return () => 1
+  return (word) => Math.max(0.02, Math.min(1, Math.log(total / (counts.get(word) ?? 1)) / Math.log(total / 3)))
+}
+
+export const MIN_BOOKS_TO_COMPARE = 50
+
+// Word overlap where each word counts by how telling it is, scaled by the most telling word the two share. Two
+// books that are both "first person perspective" have little in common.
+export function tellingOverlap(left: string, right: string, weight: WordWeight): number {
+  const a = words(left)
+  const b = words(right)
+  let shared = 0
+  let all = 0
+  let best = 0
+  for (const word of new Set([...a, ...b])) {
+    const value = weight(word)
+    all += value
+    if (!a.has(word) || !b.has(word)) continue
+    shared += value
+    best = Math.max(best, value)
+  }
+  return all > 0 ? (shared / all) * best : 0
+}
+
+// What similarity means for one embedding model. Some models call any two books 0.8 alike, so a similarity is
+// read against how alike books usually are (0) and how alike the closest ones are (1).
+export type ClosenessScale = { usual: number; close: number }
+export type ClosenessScales = Partial<Record<TagAxis | 'combined', ClosenessScale>>
+
+export function relativeCloseness(similarity: number, scale: ClosenessScale | undefined): number {
+  if (!scale || scale.close <= scale.usual) return similarity
+  return Math.min(1.2, Math.max(0, (similarity - scale.usual) / (scale.close - scale.usual)))
+}
+
+export type Measures = { weight?: PhraseWeight; words?: WordWeight; scales?: ClosenessScales }
+
 export function commonnessWeight(bookCounts: Map<string, number>, totalBooks: number): PhraseWeight {
   return (phrase) => {
     if (totalBooks <= 0) return 1
@@ -178,12 +238,18 @@ export function commonnessWeight(bookCounts: Map<string, number>, totalBooks: nu
   }
 }
 
-function bestPair(anchor: BridgeBook, target: BridgeBook, axis: TagAxis, weight: PhraseWeight): BridgeConnection | null {
+function bestPair(anchor: BridgeBook, target: BridgeBook, axis: TagAxis, measures: Measures): BridgeConnection | null {
+  const weight = measures.weight ?? (() => 1)
   let best: BridgeConnection | null = null
   for (const left of usableTags(anchor, axis)) {
     for (const right of usableTags(target, axis)) {
-      const overlap = left.phrase === right.phrase ? 1 : phraseOverlap(left.phrase, right.phrase)
-      const specificity = Math.min(weight(left.phrase), weight(right.phrase))
+      const overlap = measures.words
+        ? tellingOverlap(left.phrase, right.phrase, measures.words)
+        : left.phrase === right.phrase
+          ? 1
+          : phraseOverlap(left.phrase, right.phrase)
+      // Weighing each word already accounts for how common the phrase is.
+      const specificity = measures.words ? 1 : Math.min(weight(left.phrase), weight(right.phrase))
       const strength = overlap * specificity + (left.confidence * right.confidence) / 100
       if (best && strength <= best.strength) continue
       best = {
@@ -192,7 +258,7 @@ function bestPair(anchor: BridgeBook, target: BridgeBook, axis: TagAxis, weight:
         anchorEvidence: left.evidence,
         targetPhrase: right.phrase,
         targetEvidence: right.evidence,
-        shared: overlap >= SHARED_OVERLAP,
+        shared: overlap >= (measures.words ? TELLING_OVERLAP : SHARED_OVERLAP),
         strength,
       }
     }
@@ -204,17 +270,18 @@ export function scoreCandidate(
   anchor: BridgeBook,
   target: BridgeBook,
   surprise = DEFAULT_SURPRISE,
-  weight: PhraseWeight = () => 1,
+  measures: Measures = {},
 ): RankedCandidate | null {
   if (target.thin || target.id === anchor.id) return null
   const sameSpace = (anchor.vectorModel ?? null) === (target.vectorModel ?? null)
   const cosine = (left: number[] | undefined, right: number[] | undefined) => (sameSpace ? vectorCosine(left, right) : 0)
-  const pairs = BRIDGE_AXES.map((axis) => bestPair(anchor, target, axis, weight))
+  const scales = (sameSpace && measures.scales) || {}
+  const pairs = BRIDGE_AXES.map((axis) => bestPair(anchor, target, axis, measures))
   const axisScores = {} as Record<TagAxis, number>
   BRIDGE_AXES.forEach((axis, index) => {
-    const vector = cosine(anchor.vectors[axis], target.vectors[axis])
+    const vector = relativeCloseness(cosine(anchor.vectors[axis], target.vectors[axis]), scales[axis])
     const phrase = Math.min(1, pairs[index]?.strength ?? 0)
-    axisScores[axis] = 0.6 * vector + 0.4 * phrase
+    axisScores[axis] = (0.6 * vector + 0.4 * phrase) * (axis === 'style' ? STYLE_FACTOR : 1)
   })
   const values = BRIDGE_AXES.map((axis) => axisScores[axis])
   if (values.every((value) => value <= 0)) return null
@@ -225,16 +292,18 @@ export function scoreCandidate(
   // Strange (1) rewards one strong axis that leads into a different land.
   const sameLand = anchor.landId !== null && anchor.landId === target.landId
   const landNudge = (sameLand ? 0.5 - dial : dial - 0.5) * 0.1
-  const combined = cosine(anchor.vectors.combined, target.vectors.combined)
-  const score = (1 - dial) * mean + dial * peak + landNudge + 0.05 * combined
+  const combined = relativeCloseness(cosine(anchor.vectors.combined, target.vectors.combined), scales.combined)
+  const score = (1 - dial) * mean + dial * peak + landNudge + COMBINED_WEIGHT * (1 - dial) * combined
   const axis = BRIDGE_AXES.reduce((best, current) => (axisScores[current] > axisScores[best] ? current : best), BRIDGE_AXES[0])
 
   const ranked = pairs
     .filter((pair): pair is BridgeConnection => pair !== null)
     .sort((a, b) => Number(b.shared) - Number(a.shared) || b.strength - a.strength)
   const shared = ranked.filter((pair) => pair.shared).slice(0, MAX_CONNECTIONS)
-  const strongVector = cosine(anchor.vectors[axis], target.vectors[axis]) >= STRONG_COSINE
-  const looser = shared.length === 0 && !strongVector
+  // With scales, the books as a whole must be close: one shared phrase between unlike books is a looser link.
+  const looser = scales.combined
+    ? combined < SOLID_CLOSENESS
+    : shared.length === 0 && cosine(anchor.vectors[axis], target.vectors[axis]) < STRONG_COSINE
   const fallback = ranked.find((pair) => pair.axis === axis) ?? ranked[0]
   const connections = shared.length > 0 ? shared : fallback ? [fallback] : []
   if (connections.length === 0) return null
@@ -249,12 +318,12 @@ export function candidateTier(candidate: Pick<RankedCandidate, 'looser' | 'avoid
 export function rankCandidates(
   anchor: BridgeBook,
   candidates: BridgeBook[],
-  options: { surprise?: number; exclude?: Iterable<string>; weight?: PhraseWeight; aversion?: Aversion } = {},
+  options: Measures & { surprise?: number; exclude?: Iterable<string>; aversion?: Aversion } = {},
 ): RankedCandidate[] {
   const excluded = new Set(options.exclude ?? [])
   return candidates
     .filter((candidate) => !excluded.has(candidate.id))
-    .map((candidate) => scoreCandidate(anchor, candidate, options.surprise, options.weight))
+    .map((candidate) => scoreCandidate(anchor, candidate, options.surprise, options))
     .filter((candidate): candidate is RankedCandidate => candidate !== null)
     .flatMap((candidate) => {
       const aversion = options.aversion?.(candidate.book) ?? 0
@@ -264,13 +333,15 @@ export function rankCandidates(
     .sort((a, b) => candidateTier(a) - candidateTier(b) || b.score - a.score || a.book.title.localeCompare(b.book.title))
 }
 
-// A bridge should lead somewhere: the best solid match on a different land wins over a closer one at home.
-// The anchor's own land is used only when nothing elsewhere connects except loosely, or when the dial asks for
-// the familiar (below the default).
+// A bridge should lead somewhere: a solid match on a different land wins over one at home that is about as close.
+// The anchor's own land is used when its best match is clearly closer, when nothing elsewhere connects except
+// loosely, or when the dial asks for the familiar (below the default). Above the default it always leads away.
 export function pickBridge(anchor: BridgeBook, ranked: RankedCandidate[], surprise = DEFAULT_SURPRISE): RankedCandidate | null {
   const first = ranked[0] ?? null
   if (surprise < DEFAULT_SURPRISE || anchor.landId === null) return first
-  return ranked.find((candidate) => candidateTier(candidate) === 0 && candidate.book.landId !== anchor.landId) ?? first
+  const away = ranked.find((candidate) => candidateTier(candidate) === 0 && candidate.book.landId !== anchor.landId)
+  if (!first || !away) return first
+  return surprise <= DEFAULT_SURPRISE && first.score - away.score > HOME_MARGIN ? first : away
 }
 
 const AXIS_LABEL: Record<TagAxis, string> = { atmosphere: 'atmosphere', style: 'style', idea: 'idea' }
