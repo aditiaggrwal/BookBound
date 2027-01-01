@@ -57,6 +57,12 @@ export function createApp(state: { db: Database | null }) {
     return state.db
   }
 
+  // Settles whose library this browser has, starting a guest one if needed, before a page asks for the rest.
+  app.post('/api/session', async (c) => {
+    await getUser(c, db())
+    return c.json({ ok: true })
+  })
+
   app.post('/api/import/batches', async (c) => {
     const user = await getUser(c, db())
     limit(`import:${user.id}`, 30, 60 * 60 * 1000)
