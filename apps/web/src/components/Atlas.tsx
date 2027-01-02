@@ -35,7 +35,7 @@ function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): S
     for (const lower of placed) {
       const drop = center(lower, ratio).y - center(upper, ratio).y
       if (drop <= 0 || Math.abs(upper.x - lower.x) > (upper.size + lower.size) * 0.36) continue
-      const needed = (upper.size * (LABEL_AT - 0.5) + lower.size * 0.4) * ratio
+      const needed = (upper.size * (LABEL_AT - 0.5) + lower.size * 0.44) * ratio
       const fit = (drop - LABEL_HEIGHT) / needed
       if (fit >= 1) continue
       upper.size = Math.max(least.get(upper)!, upper.size * fit)
@@ -538,7 +538,7 @@ function Afloat({
 }
 
 // How far down its picture an island's label starts: in the shallows, just below the beach.
-const LABEL_AT = 0.79
+const LABEL_AT = 0.81
 // The lowest a label may start, in percent of the map's height, so it stays whole.
 const LABEL_FLOOR = 92
 // Room a label takes, in percent of the map's height.
@@ -688,11 +688,11 @@ function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeo
 
 // In the order they are placed: the roomiest water comes first. Widths are in percent of the map's width.
 const AFLOAT = [
-  { src: '/atlas/boat-cream.svg', width: 5.5, still: false },
-  { src: '/atlas/whale.svg', width: 6.5, still: false },
-  { src: '/atlas/islet.svg', width: 6.5, still: true },
-  { src: '/atlas/boat-coral.svg', width: 4.6, still: false },
-  { src: '/atlas/buoy.svg', width: 3.4, still: false },
+  { src: '/atlas/boat-pale.svg', width: 4.4, still: false },
+  { src: '/atlas/whale.svg', width: 4.4, still: false },
+  { src: '/atlas/islet.svg', width: 6, still: true },
+  { src: '/atlas/boat-dusk.svg', width: 3.8, still: false },
+  { src: '/atlas/buoy.svg', width: 2.8, still: false },
   { src: '/atlas/islet.svg', width: 5, still: true },
 ]
 

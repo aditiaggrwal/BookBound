@@ -116,7 +116,7 @@ select {
 /* The sea darkens toward the frame, like the edge of a lamp-lit chart. */
 .sea-depth {
   background:
-    radial-gradient(ellipse 75% 70% at 50% 48%, transparent 55%, rgba(5, 9, 18, 0.55) 100%),
+    radial-gradient(ellipse 75% 70% at 50% 48%, transparent 45%, rgba(5, 9, 18, 0.62) 100%),
     linear-gradient(180deg, rgba(8, 13, 26, 0.35), transparent 30%, transparent 75%, rgba(8, 13, 26, 0.3));
 }
 
