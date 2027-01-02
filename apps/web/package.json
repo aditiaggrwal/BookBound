@@ -9,8 +9,8 @@
   },
   "dependencies": {
     "@bookbound/shared": "workspace:*",
+    "@fontsource-variable/literata": "^6.0.4",
     "@fontsource/dm-sans": "^5.3.0",
-    "@fontsource/fraunces": "^5.3.0",
     "papaparse": "^5.7.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

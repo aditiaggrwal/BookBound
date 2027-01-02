@@ -42,7 +42,7 @@ function TopBar() {
         <Compass />
         <span className="hidden sm:block">
           <span className="block font-serif text-[2rem] font-medium leading-none tracking-tight">BookBound</span>
-          <span className="mt-1 block font-serif text-[0.95rem] italic leading-none text-[#c9d2dc]">Every book leads somewhere.</span>
+          <span className="mt-1 block font-serif text-base italic leading-none text-[#c9d2dc]">Every book leads somewhere.</span>
         </span>
       </Link>
       <div className="flex flex-1 justify-center">
@@ -142,7 +142,7 @@ function ReadingButton() {
       </button>
       {open ? (
         <div className="absolute right-0 top-14 z-50 w-72 rounded-2xl border border-line bg-raised p-4 shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
-          <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">Currently reading</p>
+          <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">Currently reading</p>
           {books === null ? <div className="skeleton mt-3 h-16" /> : null}
           {books?.length === 0 ? <p className="mt-2 text-sm text-muted">Nothing on your currently-reading shelf.</p> : null}
           {done ? (
@@ -158,7 +158,7 @@ function ReadingButton() {
               <li key={book.userBookId} className="flex gap-3">
                 <Cover url={book.coverUrl} title={book.title} />
                 <div className="min-w-0">
-                  <p className="font-serif leading-tight text-white">{book.title}</p>
+                  <p className="font-serif text-[1.1875rem] leading-tight text-white">{book.title}</p>
                   <p className="text-sm text-muted">{book.authors.join(', ')}</p>
                   <button
                     type="button"
@@ -265,7 +265,7 @@ function Rail() {
             key={item.to}
             to={item.to}
             className={({ isActive }) =>
-              `flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 text-[13px] no-underline lg:text-[15px] ${
+              `flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 text-[15px] no-underline lg:text-base ${
                 isActive ? 'bg-[#1c2a42] text-[#e9c48c]' : 'text-[#dfe6ee] hover:bg-white/5'
               }`
             }
@@ -298,7 +298,7 @@ function TabBar() {
           key={item.to}
           to={item.to}
           className={({ isActive }) =>
-            `flex flex-1 flex-col items-center gap-1 py-2 text-[11px] no-underline ${isActive ? 'text-[#e9c48c]' : 'text-[#c9d2dc]'}`
+            `flex flex-1 flex-col items-center gap-1 py-2 text-label no-underline ${isActive ? 'text-[#e9c48c]' : 'text-[#c9d2dc]'}`
           }
         >
           {item.icon}
