@@ -27,7 +27,8 @@ const DOUBT = 0.5
 const NOT_AN_AUTHOR = new Set(['', 'various', 'authors various', 'anonymous', 'unknown', 'author unknown'])
 
 // From -1 (disliked) to 1 (loved). Three stars says nothing either way.
-export type TasteSignal = { value: number; authors: string[]; vector?: number[]; vectorModel?: string | null }
+// rating is set only when the reader rated the book.
+export type TasteSignal = { value: number; rating?: number; authors: string[]; vector?: number[]; vectorModel?: string | null }
 
 export type TasteBook = { authors: string[]; vectors?: { combined?: number[] }; tags?: Pick<BridgeTag, 'phrase' | 'usable'>[]; vectorModel?: string | null }
 
@@ -111,6 +112,42 @@ function neighbourOpinion(book: TasteBook, signals: TasteSignal[]): number {
   return total / (weights + DOUBT)
 }
 
+// What the reader made of this author's other books.
+function authorOpinion(book: TasteBook, byAuthor: Map<string, number[]>): number {
+  const author = leadAuthor(book.authors)
+  const values = author ? (byAuthor.get(author) ?? []) : []
+  return values.reduce((sum, value) => sum + value, 0) / (values.length + DOUBT)
+}
+
+function groupByAuthor(signals: TasteSignal[]): Map<string, number[]> {
+  const byAuthor = new Map<string, number[]>()
+  for (const signal of signals) {
+    const author = leadAuthor(signal.authors)
+    if (author) byAuthor.set(author, [...(byAuthor.get(author) ?? []), signal.value])
+  }
+  return byAuthor
+}
+
+// How well a book sits with what the reader rated highly: above 0 when the rated books nearest to it, or others by
+// its author, were rated above the reader's own average, below 0 when they were rated under it. From -1 to 1.
+export type Appeal = (book: TasteBook) => number
+
+// With fewer ratings than this, the average and the nearest books are mostly chance.
+export const MIN_RATINGS_FOR_APPEAL = 10
+
+export function buildAppeal(signals: TasteSignal[]): Appeal {
+  const rated = signals.filter((signal): signal is TasteSignal & { rating: number } => signal.rating !== undefined)
+  if (rated.length < MIN_RATINGS_FOR_APPEAL) return () => 0
+  const average = rated.reduce((sum, signal) => sum + signal.rating, 0) / rated.length
+  // Most readers rate most books 3 to 5, so a rating is read against their own average, not the middle of the scale.
+  const centred = rated.map((signal) => ({ ...signal, value: Math.max(-1, Math.min(1, (signal.rating - average) / 2)) }))
+  const byAuthor = groupByAuthor(centred)
+  return (book) => {
+    const opinions = [authorOpinion(book, byAuthor), neighbourOpinion(book, centred)]
+    return Math.max(0, ...opinions) + Math.min(0, ...opinions)
+  }
+}
+
 const NO_REASONS: TurnedDownFor = { slow: 0, dark: 0, authors: [] }
 
 export function buildAversion(signals: TasteSignal[], reasons: TurnedDownFor = NO_REASONS, loved: Pick<TasteBook, 'tags'>[] = []): Aversion {
@@ -118,19 +155,13 @@ export function buildAversion(signals: TasteSignal[], reasons: TurnedDownFor = N
   const never = new Set(reasons.authors.map(leadAuthor).filter((author) => author !== null))
   const disliked = signals.some((signal) => signal.value < 0)
   if (!disliked && qualities.length === 0 && never.size === 0) return () => 0
-  const byAuthor = new Map<string, number[]>()
-  for (const signal of signals) {
-    const author = leadAuthor(signal.authors)
-    if (author) byAuthor.set(author, [...(byAuthor.get(author) ?? []), signal.value])
-  }
+  const byAuthor = groupByAuthor(signals)
   return (book) => {
     const author = leadAuthor(book.authors)
     if (author && never.has(author)) return NEVER_AT
     const quality = Math.max(0, ...qualities.map((item) => item.strength * qualityOf(book, item.quality)))
     if (!disliked) return quality
-    const values = author ? (byAuthor.get(author) ?? []) : []
-    const authorOpinion = values.reduce((sum, value) => sum + value, 0) / (values.length + DOUBT)
-    return Math.max(0, quality, -authorOpinion, -neighbourOpinion(book, signals))
+    return Math.max(0, quality, -authorOpinion(book, byAuthor), -neighbourOpinion(book, signals))
   }
 }
 
