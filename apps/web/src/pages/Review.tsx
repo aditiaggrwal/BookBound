@@ -59,7 +59,7 @@ export function ReviewPage() {
   if (!rows) return <SkeletonRows />
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-3xl">
       <h1 className="font-serif text-4xl">Check the uncertain matches</h1>
       <p className="mt-3 text-muted">
         {summary ? `${summary.added} added, ${summary.changed} updated, ${summary.skipped} skipped.` : 'Loading the counts.'}{' '}
@@ -136,7 +136,7 @@ function MatchCard({
         <div className="mt-4 flex gap-4">
           <Cover url={row.candidate.coverUrl} title={row.candidate.title} />
           <div>
-            <h2 className="font-serif text-2xl">{row.candidate.title}</h2>
+            <h2 className="font-serif text-xl leading-tight text-white">{row.candidate.title}</h2>
             <p className="text-sm text-muted">{row.candidate.authors.join(', ') || 'Author unknown'}</p>
             <p className="mt-1 text-sm text-amber">Best guess, {percent}% match</p>
           </div>
@@ -166,7 +166,7 @@ function MatchCard({
           id={`search-${row.rowId}`}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          className="min-h-11 flex-1 rounded-full border border-line bg-raised px-4 text-cream"
+          className="min-h-11 flex-1 rounded-full border border-control bg-raised px-4 text-cream"
         />
         <Button type="submit" tone="quiet" disabled={searching}>
           Choose another

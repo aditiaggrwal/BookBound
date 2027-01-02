@@ -152,7 +152,7 @@ export function LibraryPage({ shelf: fixedShelf }: { shelf?: 'to-read' } = {}) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setParams(filter.value ? { shelf: filter.value } : {})}
-                className={`min-h-10 rounded-full border px-4 text-sm ${active ? 'border-amber bg-amber/15 text-cream' : 'border-line text-muted hover:text-cream'}`}
+                className={`min-h-10 rounded-full border px-4 text-sm ${active ? 'border-amber bg-amber/15 text-cream' : 'border-control text-muted hover:text-cream'}`}
               >
                 {filter.label}
               </button>
@@ -217,7 +217,7 @@ export function LibraryPage({ shelf: fixedShelf }: { shelf?: 'to-read' } = {}) {
               <div className="flex gap-4">
                 <Cover url={book.coverUrl} title={book.title} />
                 <div className="min-w-0 flex-1">
-                  <h2 className="font-serif text-2xl">{book.title}</h2>
+                  <h2 className="font-serif text-xl leading-tight text-white">{book.title}</h2>
                   <p className="text-sm text-muted">{book.authors.join(', ')}</p>
                   <ShelfControls book={book} onChange={(patch) => void change(book, patch)} onRemove={() => void remove(book)} />
                   <TagLine book={book} onRetry={() => void retry(book)} />
@@ -245,7 +245,7 @@ export function LibraryPage({ shelf: fixedShelf }: { shelf?: 'to-read' } = {}) {
 
 function ShelfControls({ book, onChange, onRemove }: { book: LibraryBook; onChange: (patch: Change) => void; onRemove: () => void }) {
   const [confirming, setConfirming] = useState(false)
-  const field = 'min-h-10 rounded-full border border-line bg-raised px-3 text-sm text-cream'
+  const field = 'min-h-10 rounded-full border border-control bg-raised px-3 text-sm text-cream'
 
   function move(shelf: Shelf) {
     const patch: Change = { shelf }
@@ -348,7 +348,7 @@ function TagLine({ book, onRetry }: { book: LibraryBook; onRetry: () => void }) 
   return (
     <ul className="mt-3 flex flex-wrap gap-2">
       {chips.map((phrase) => (
-        <li key={phrase} className="rounded-full border border-line px-3 py-1 text-xs text-muted">
+        <li key={phrase} className="rounded-full border border-control px-3 py-1 text-xs text-muted">
           {phrase}
         </li>
       ))}

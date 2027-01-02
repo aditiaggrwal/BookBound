@@ -40,7 +40,7 @@ export function DismissReasons({
           aria-pressed={selected === reason}
           disabled={disabled}
           onClick={() => onPick(reason)}
-          className={`min-h-10 rounded-full border px-4 text-sm disabled:opacity-60 ${selected === reason ? 'border-amber text-cream' : 'border-line text-muted hover:border-amber hover:text-cream'}`}
+          className={`min-h-10 rounded-full border px-4 text-sm disabled:opacity-60 ${selected === reason ? 'border-amber text-cream' : 'border-control text-muted hover:border-amber hover:text-cream'}`}
         >
           {REASON_LABEL[reason]}
         </button>

@@ -22,7 +22,7 @@ export function LandingPage() {
           <Link to="/import" className="inline-flex min-h-11 items-center rounded-full bg-amber px-5 py-2 text-sm font-medium text-ink no-underline">
             Upload your Goodreads export
           </Link>
-          <Link to="/import/favorites?from=cold" className="inline-flex min-h-11 items-center rounded-full border border-line px-5 py-2 text-sm text-cream no-underline">
+          <Link to="/import/favorites?from=cold" className="inline-flex min-h-11 items-center rounded-full border border-control px-5 py-2 text-sm text-cream no-underline">
             Start from three books you love
           </Link>
         </div>

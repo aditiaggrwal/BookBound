@@ -24,7 +24,7 @@ export function Shell() {
           {onMap ? (
             <Outlet />
           ) : (
-            <div className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
+            <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-2 sm:px-6">
               <Outlet />
             </div>
           )}
@@ -432,7 +432,7 @@ export function Button({
   const styles =
     tone === 'primary'
       ? 'bg-amber text-ink hover:bg-amber-deep disabled:opacity-50'
-      : 'border border-line bg-transparent text-cream hover:border-amber disabled:opacity-50'
+      : 'border border-control bg-transparent text-cream hover:border-amber disabled:opacity-50'
   return (
     <button
       type={type}

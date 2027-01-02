@@ -64,7 +64,7 @@ export function AddBookPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl pt-2">
+    <div className="max-w-3xl">
       <h1 className="font-serif text-4xl">Add a book</h1>
       <p className="mt-3 text-muted">Search Open Library for any book, then put it on a shelf. BookBound tags it in the background.</p>
 
@@ -85,7 +85,7 @@ export function AddBookPage() {
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          className="min-h-11 min-w-64 flex-1 rounded-full border border-line bg-raised px-4 text-cream"
+          className="min-h-11 min-w-64 flex-1 rounded-full border border-control bg-raised px-4 text-cream"
           placeholder="Title, author or ISBN"
         />
         <Button type="submit" disabled={searching || query.trim().length < 2}>
@@ -103,7 +103,7 @@ export function AddBookPage() {
               type="button"
               aria-pressed={shelf === value}
               onClick={() => setShelf(value)}
-              className={`min-h-10 rounded-full border px-4 text-sm ${shelf === value ? 'border-amber bg-amber/15 text-cream' : 'border-line text-muted hover:text-cream'}`}
+              className={`min-h-10 rounded-full border px-4 text-sm ${shelf === value ? 'border-amber bg-amber/15 text-cream' : 'border-control text-muted hover:text-cream'}`}
             >
               {SHELF_LABEL[value]}
             </button>
@@ -141,7 +141,7 @@ export function AddBookPage() {
                     <div className="flex min-w-0 items-center gap-3">
                       <Cover url={candidate.coverUrl} title={candidate.title} />
                       <div className="min-w-0">
-                        <h2 className="font-serif text-xl">{candidate.title}</h2>
+                        <h2 className="font-serif text-xl leading-tight text-white">{candidate.title}</h2>
                         <p className="text-sm text-muted">
                           {candidate.authors.join(', ')}
                           {candidate.year ? ` · ${candidate.year}` : ''}

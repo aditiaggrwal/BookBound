@@ -61,7 +61,7 @@ export function FavoritesPage() {
   if (!summary) return error ? <Notice tone="error">{error}</Notice> : <SkeletonRows />
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-3xl">
       <h1 className="font-serif text-4xl">{mode === 'cold' ? 'Start from three books you love' : 'Add a few favorites'}</h1>
       <p className="mt-3 text-muted">
         {mode === 'cold'
@@ -82,7 +82,7 @@ export function FavoritesPage() {
           id="favorite-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          className="min-h-11 min-w-64 flex-1 rounded-full border border-line bg-raised px-4 text-cream"
+          className="min-h-11 min-w-64 flex-1 rounded-full border border-control bg-raised px-4 text-cream"
           placeholder="Title or author"
         />
         <label className="flex items-center gap-2 text-sm text-muted">
@@ -90,7 +90,7 @@ export function FavoritesPage() {
           <select
             value={rating}
             onChange={(event) => setRating(Number(event.target.value))}
-            className="min-h-11 rounded-full border border-line bg-raised px-3 text-cream"
+            className="min-h-11 rounded-full border border-control bg-raised px-3 text-cream"
             aria-label="Rating for the books you add"
           >
             {[5, 4, 3, 2, 1].map((value) => (
@@ -118,7 +118,7 @@ export function FavoritesPage() {
                 <div className="flex items-center gap-3">
                   <Cover url={candidate.coverUrl} title={candidate.title} />
                   <div>
-                    <h2 className="font-serif text-xl">{candidate.title}</h2>
+                    <h2 className="font-serif text-xl leading-tight text-white">{candidate.title}</h2>
                     <p className="text-sm text-muted">{candidate.authors.join(', ')}</p>
                   </div>
                 </div>
