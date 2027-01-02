@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { anchorLabel, type BookDetail, type BridgeView, type DismissReason } from '@bookbound/shared'
 import { Atlas } from '../components/Atlas'
 import { DismissReasons } from '../components/DismissReasons'
+import { MarkRead, type ReadResult } from '../components/MarkRead'
 import { Cover, Notice, OpenBookIcon } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 
@@ -80,25 +81,30 @@ export function MapPage() {
   const [kept, setKept] = useState<BridgeView[]>([])
   // Bridges the reader asked for from a book they opened, during this visit.
   const [suggested, setSuggested] = useState<BridgeView[]>([])
+  // Confirms, on the overview, a book the reader marked as read there.
+  const [justRead, setJustRead] = useState<string | null>(null)
   const [trail, setTrail] = useState<Step[]>([])
   const pageRef = useRef<HTMLDivElement>(null)
   const asideRef = useRef<HTMLElement>(null)
   const backRef = useRef<HTMLButtonElement>(null)
   const returning = useRef<Step | null>(null)
 
-  useEffect(() => {
-    void api<MapPayload>('/api/map')
-      .then(setPayload)
-      .catch((caught) => setError(caught instanceof ApiError ? caught.message : 'The map could not be loaded.'))
-    void api<Waiting>('/api/bridges/waiting')
+  const loadMap = () => api<MapPayload>('/api/map').then(setPayload)
+  const loadWaiting = () =>
+    api<Waiting>('/api/bridges/waiting')
       .then(setWaiting)
       .catch(() => setWaiting({ bridge: null, message: 'Bridges could not be loaded. Try again in a moment.' }))
+
+  useEffect(() => {
+    void loadMap().catch((caught) => setError(caught instanceof ApiError ? caught.message : 'The map could not be loaded.'))
+    void loadWaiting()
     void api<{ bridges: BridgeView[] }>('/api/bridges?kept=1')
       .then((body) => setKept(body.bridges))
       .catch(() => setKept([]))
   }, [])
 
   const clear = () => {
+    setJustRead(null)
     setTrail([])
     setSelectedIds([])
     setSelectedLinkId(null)
@@ -207,10 +213,25 @@ export function MapPage() {
   const keep = (bridge: BridgeView) => {
     setKept((current) => [bridge, ...current.filter((item) => item.id !== bridge.id)])
     // The kept bridge stays drawn while it is open, then tucks into its islands; a new one lines up as the next.
-    void api<Waiting>('/api/bridges/waiting')
-      .then(setWaiting)
-      .catch(() => setWaiting({ bridge: null, message: 'Bridges could not be loaded. Try again in a moment.' }))
+    void loadWaiting()
     setSelectedRouteId(bridge.id)
+  }
+  // A book was marked as read, or its rating changed. Every bridge that shows it follows, and the map redraws.
+  const bookRead = (result: ReadResult) => {
+    const known = [...(next ? [next] : []), ...kept, ...suggested]
+    const leading = known.filter((bridge) => bridge.target.bookId === result.bookId)
+    setSuggested((current) => {
+      // A kept or waiting bridge has done its job once its book is read. It stays to hand while the reader has it open.
+      const ids = new Set(current.map((bridge) => bridge.id))
+      return [...current, ...leading.filter((bridge) => !ids.has(bridge.id))].map((bridge) => withRead(bridge, result))
+    })
+    setKept((current) => current.filter((bridge) => bridge.target.bookId !== result.bookId).map((bridge) => withRead(bridge, result)))
+    if (next?.target.bookId === result.bookId) {
+      // Looked for only now that the rating is saved, so it can follow from it.
+      setWaiting(null)
+      void loadWaiting()
+    } else if (next) setWaiting({ bridge: withRead(next, result) })
+    void loadMap().catch(() => undefined)
   }
 
   const selectPair = (a: string, b: string) => {
@@ -239,6 +260,7 @@ export function MapPage() {
         bridge={trail.length === 0 ? selectedBridge : null}
         onShowBridge={showBridge}
         onSuggested={openSuggestion}
+        onRead={bookRead}
       />
     )
   } else if (selectedBridge) {
@@ -248,6 +270,8 @@ export function MapPage() {
         bridge={selectedBridge}
         role={isSuggestion ? 'suggestion' : selectedBridge.id === next?.id ? 'next' : 'kept'}
         onKeep={keep}
+        onRead={bookRead}
+        onShowNext={waiting === null ? 'looking' : next ? () => showBridge(next.id) : null}
         onReplaced={replaceNext}
         findAnother={() => suggestAnother(selectedBridge)}
         onAnother={(bridge) => {
@@ -434,13 +458,35 @@ export function MapPage() {
           </SideCard>
         ) : (
           <>
-            <NextBridgeCard waiting={waiting} keptCount={kept.length} onShow={showBridge} onPicked={setWaiting} />
+            <NextBridgeCard
+              waiting={waiting}
+              keptCount={kept.length}
+              note={justRead}
+              onShow={showBridge}
+              onPicked={(result) => {
+                setJustRead(null)
+                setWaiting(result)
+              }}
+              onRead={(title, result) => {
+                setJustRead(`Saved: you read ${title}${result.rating === null ? '' : `, ${result.rating} ${result.rating === 1 ? 'star' : 'stars'}`}.`)
+                bookRead(result)
+              }}
+            />
             <MistCard lands={lands} unreadCount={payload?.unreadCount ?? 0} onOpen={selectLand} />
           </>
         )}
       </aside>
     </div>
   )
+}
+
+function withRead(bridge: BridgeView, result: ReadResult): BridgeView {
+  const { bookId, shelf, rating, dateRead } = result
+  return {
+    ...bridge,
+    anchor: bridge.anchor.bookId === bookId ? { ...bridge.anchor, rating } : bridge.anchor,
+    target: bridge.target.bookId === bookId ? { ...bridge.target, rating, shelf, dateRead, onShelf: false } : bridge.target,
+  }
 }
 
 // Map changes are shown until dismissed, and only once per set of changes.
@@ -532,17 +578,33 @@ function landPhrase(bridge: BridgeView) {
 function NextBridgeCard({
   waiting,
   keptCount,
+  note,
   onShow,
   onPicked,
+  onRead,
 }: {
   waiting: Waiting | null
   keptCount: number
+  note: string | null
   onShow: (id: string) => void
   onPicked: (result: Waiting) => void
+  onRead: (title: string, result: ReadResult) => void
 }) {
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  if (!waiting) return <SideCard className="skeleton h-56 border-0" />
+  const saved = (
+    <p aria-live="polite" className={note ? 'text-sm text-[#c9d2dc]' : 'sr-only'}>
+      {note}
+    </p>
+  )
+  if (!waiting) {
+    return (
+      <>
+        {saved}
+        <SideCard className="skeleton h-56 border-0" />
+      </>
+    )
+  }
   const bridge = waiting.bridge
 
   // Sets the current bridge aside (it stays in history) and lines up a different one.
@@ -559,58 +621,64 @@ function NextBridgeCard({
   }
 
   return (
-    <SideCard>
-      <Eyebrow icon={<BridgeIcon />}>
-        Your next bridge
-      </Eyebrow>
-      <span className="sr-only" aria-live="polite">
-        {picking ? 'Finding a new bridge' : ''}
-      </span>
-      {bridge ? (
-        <>
-          <div className="mt-4 flex items-center gap-3">
-            <span className="shrink-0 [&>*]:!h-[4.25rem] [&>*]:!w-12">
-              <Cover url={bridge.anchor.coverUrl} title={bridge.anchor.title} />
-            </span>
-            <span aria-hidden="true" className="text-lg text-[#ffd79a]">
-              ⋯→
-            </span>
-            <span className="shrink-0 [&>*]:!h-[4.25rem] [&>*]:!w-12">
-              <Cover url={bridge.target.coverUrl} title={bridge.target.title} />
-            </span>
-          </div>
-          <p className="mt-3 font-serif text-[1.1rem] leading-snug text-white">
-            You loved <em className="not-italic text-[#ffd79a]">{bridge.anchor.title}</em>. Try{' '}
-            <em className="not-italic text-[#ffd79a]">{bridge.target.title}</em> next.
-          </p>
-          {landPhrase(bridge) ? <p className="mt-1 text-sm text-[#c9d2dc]">{landPhrase(bridge)}</p> : null}
-          <button
-            type="button"
-            onClick={() => onShow(bridge.id)}
-            className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-amber px-5 font-medium text-ink hover:bg-amber-deep"
-          >
-            See why they connect
-          </button>
-        </>
-      ) : (
-        <>
-          <p className="mt-3 text-sm text-muted">{waiting.message}</p>
-          <button
-            type="button"
-            onClick={() => void pickNew()}
-            disabled={picking}
-            className="mt-3 flex min-h-9 items-center gap-1.5 rounded-full border border-[#c9d2dc]/35 px-3 text-sm text-cream hover:border-amber disabled:opacity-70"
-          >
-            <RefreshIcon spinning={picking} />
-            {picking ? 'Looking…' : 'Look again'}
-          </button>
-        </>
-      )}
-      {error ? <p className="mt-2 text-sm text-amber">{error}</p> : null}
-      <Link to="/bridge" className="mt-3 inline-block text-sm text-amber">
-        {keptCount > 0 ? `${keptCount} kept ${keptCount === 1 ? 'bridge' : 'bridges'} · all bridges` : 'All bridges'}
-      </Link>
-    </SideCard>
+    <>
+      {saved}
+      <SideCard>
+        <Eyebrow icon={<BridgeIcon />}>
+          Your next bridge
+        </Eyebrow>
+        <span className="sr-only" aria-live="polite">
+          {picking ? 'Finding a new bridge' : ''}
+        </span>
+        {bridge ? (
+          <>
+            <div className="mt-4 flex items-center gap-3">
+              <span className="shrink-0 [&>*]:!h-[4.25rem] [&>*]:!w-12">
+                <Cover url={bridge.anchor.coverUrl} title={bridge.anchor.title} />
+              </span>
+              <span aria-hidden="true" className="text-lg text-[#ffd79a]">
+                ⋯→
+              </span>
+              <span className="shrink-0 [&>*]:!h-[4.25rem] [&>*]:!w-12">
+                <Cover url={bridge.target.coverUrl} title={bridge.target.title} />
+              </span>
+            </div>
+            <p className="mt-3 font-serif text-[1.1rem] leading-snug text-white">
+              You loved <em className="not-italic text-[#ffd79a]">{bridge.anchor.title}</em>. Try{' '}
+              <em className="not-italic text-[#ffd79a]">{bridge.target.title}</em> next.
+            </p>
+            {landPhrase(bridge) ? <p className="mt-1 text-sm text-[#c9d2dc]">{landPhrase(bridge)}</p> : null}
+            <button
+              type="button"
+              onClick={() => onShow(bridge.id)}
+              className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-amber px-5 font-medium text-ink hover:bg-amber-deep"
+            >
+              See why they connect
+            </button>
+            <div className="mt-2">
+              <MarkRead key={bridge.target.bookId} book={bridge.target} onSaved={(result) => onRead(bridge.target.title, result)} />
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="mt-3 text-sm text-muted">{waiting.message}</p>
+            <button
+              type="button"
+              onClick={() => void pickNew()}
+              disabled={picking}
+              className="mt-3 flex min-h-9 items-center gap-1.5 rounded-full border border-[#c9d2dc]/35 px-3 text-sm text-cream hover:border-amber disabled:opacity-70"
+            >
+              <RefreshIcon spinning={picking} />
+              {picking ? 'Looking…' : 'Look again'}
+            </button>
+          </>
+        )}
+        {error ? <p className="mt-2 text-sm text-amber">{error}</p> : null}
+        <Link to="/bridge" className="mt-3 inline-block text-sm text-amber">
+          {keptCount > 0 ? `${keptCount} kept ${keptCount === 1 ? 'bridge' : 'bridges'} · all bridges` : 'All bridges'}
+        </Link>
+      </SideCard>
+    </>
   )
 }
 
@@ -634,8 +702,10 @@ const SEARCHING = 'This can take up to half a minute if it needs to look beyond 
 
 function BridgePanel({
   bridge,
-  role,
+  role: current,
   onKeep,
+  onRead,
+  onShowNext,
   onReplaced,
   findAnother,
   onAnother,
@@ -646,6 +716,9 @@ function BridgePanel({
   // The one waiting bridge, one the reader asked for from a book, or one they kept.
   role: 'next' | 'suggestion' | 'kept'
   onKeep: (bridge: BridgeView) => void
+  onRead: (result: ReadResult) => void
+  // Opens the next bridge, or null when there is none to open.
+  onShowNext: (() => void) | 'looking' | null
   onReplaced: (result: Waiting) => void
   // For a suggestion: looks for another book from the same one.
   findAnother: () => Promise<Waiting>
@@ -659,6 +732,11 @@ function BridgePanel({
   // Turned down, and waiting for an optional reason before the next bridge is looked for.
   const [turnedDown, setTurnedDown] = useState(false)
   const live = useLive()
+  const read = bridge.target.shelf === 'read'
+  // Marking the book as read ends a next or kept bridge, but what the reader can do from here still follows from
+  // what it was when they opened it.
+  const [opened] = useState(current)
+  const role = read ? opened : current
   const open = role !== 'kept'
   const kept = bridge.status === 'saved' || bridge.status === 'crossed'
 
@@ -693,11 +771,11 @@ function BridgePanel({
 
   const ends = [
     { key: 'from', label: anchorLabel(bridge.anchor.rating), end: bridge.anchor },
-    { key: 'to', label: bridge.target.onShelf || kept ? 'On your to-read shelf' : 'New to you', end: bridge.target },
+    { key: 'to', label: read ? 'You read this' : bridge.target.onShelf || kept ? 'On your to-read shelf' : 'New to you', end: bridge.target },
   ]
   return (
     <div>
-      <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{role === 'next' ? 'Your next bridge' : role === 'suggestion' ? 'A suggestion' : kept ? 'A bridge you kept' : 'A bridge'}</p>
+      <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{read ? 'A bridge you crossed' : role === 'next' ? 'Your next bridge' : role === 'suggestion' ? 'A suggestion' : kept ? 'A bridge you kept' : 'A bridge'}</p>
       <ol className="mt-2 space-y-1">
         {ends.map((item) => (
           <li key={item.key}>
@@ -737,7 +815,30 @@ function BridgePanel({
       {bridge.looser ? <p className="mt-2 text-xs text-[#93a3b5]">A looser link than most.</p> : null}
       {error ? <p className="mt-3 text-sm text-amber">{error}</p> : null}
       {busy === 'next' && role === 'suggestion' ? <p className="mt-3 text-sm text-[#93a3b5]">{SEARCHING}</p> : null}
-      {open && turnedDown ? (
+      {read ? (
+        <div className="mt-5 space-y-3">
+          <MarkRead book={bridge.target} onSaved={onRead} />
+          {role === 'suggestion' ? (
+            <button
+              type="button"
+              onClick={() => void run('next')}
+              disabled={busy !== null}
+              className="min-h-11 w-full rounded-full bg-amber px-4 text-sm font-medium text-ink hover:bg-amber-deep disabled:opacity-70"
+            >
+              {busy === 'next' ? 'Finding…' : 'Suggest another'}
+            </button>
+          ) : role === 'next' && onShowNext ? (
+            <button
+              type="button"
+              onClick={() => onShowNext !== 'looking' && onShowNext()}
+              disabled={onShowNext === 'looking'}
+              className="min-h-11 w-full rounded-full bg-amber px-4 text-sm font-medium text-ink hover:bg-amber-deep disabled:opacity-70"
+            >
+              {onShowNext === 'looking' ? 'Finding your next bridge…' : 'Show the next bridge'}
+            </button>
+          ) : null}
+        </div>
+      ) : open && turnedDown ? (
         <div className="mt-5">
           <p className="mb-3 text-sm text-[#dfe6ee]">
             What put you off? <span className="text-[#93a3b5]">Optional.</span>
@@ -778,6 +879,9 @@ function BridgePanel({
           >
             Not for me
           </button>
+          <div className="col-span-2">
+            <MarkRead book={bridge.target} disabled={busy !== null} onSaved={onRead} />
+          </div>
         </div>
       ) : confirming ? (
         <div className="mt-5 rounded-xl border border-[#c9d2dc]/20 p-3">
@@ -804,13 +908,16 @@ function BridgePanel({
           </div>
         </div>
       ) : (
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <Link to={`/bridge/${bridge.id}`} className="text-sm text-amber">
-            Open in Bridges
-          </Link>
-          <button type="button" onClick={() => setConfirming(true)} className="min-h-9 rounded-full px-2 text-sm text-[#c9d2dc] hover:text-white">
-            Remove
-          </button>
+        <div className="mt-5">
+          <MarkRead book={bridge.target} disabled={busy !== null} onSaved={onRead} />
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <Link to={`/bridge/${bridge.id}`} className="text-sm text-amber">
+              Open in Bridges
+            </Link>
+            <button type="button" onClick={() => setConfirming(true)} className="min-h-9 rounded-full px-2 text-sm text-[#c9d2dc] hover:text-white">
+              Remove
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -829,12 +936,14 @@ function BookPanel({
   bridge,
   onShowBridge,
   onSuggested,
+  onRead,
 }: {
   bookId: string
   // The bridge this book was opened from, when there is one to go to.
   bridge: BridgeView | null
   onShowBridge: (id: string) => void
   onSuggested: (bridge: BridgeView) => void
+  onRead: (result: ReadResult) => void
 }) {
   const [book, setBook] = useState<BookDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -869,9 +978,7 @@ function BookPanel({
     }
   }, [bookId])
 
-  const status = book
-    ? [book.shelf ? SHELF_LABEL[book.shelf] ?? null : 'Not in your library yet', book.rating ? `${'★'.repeat(Math.round(book.rating))}` : null].filter(Boolean).join(' · ')
-    : ''
+  const status = book ? (book.shelf ? (SHELF_LABEL[book.shelf] ?? '') : 'Not in your library yet') : ''
   const long = (book?.description?.length ?? 0) > 320
   return (
     <div>
@@ -918,6 +1025,16 @@ function BookPanel({
           <p aria-live="polite" className={finding ? 'mt-2 text-sm text-[#93a3b5]' : note ? 'mt-2 text-sm text-amber' : 'sr-only'}>
             {finding ? SEARCHING : note}
           </p>
+          <div className="mt-3">
+            <MarkRead
+              book={{ ...book, bookId: book.id }}
+              disabled={finding}
+              onSaved={(result) => {
+                setBook((current) => (current ? { ...current, shelf: result.shelf, rating: result.rating, dateRead: result.dateRead } : current))
+                onRead(result)
+              }}
+            />
+          </div>
           {MOOD_AXES.some((axis) => book.moods[axis.key].length > 0) ? (
             <dl className="mt-4 space-y-2">
               {MOOD_AXES.filter((axis) => book.moods[axis.key].length > 0).map((axis) => (
