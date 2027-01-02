@@ -197,13 +197,13 @@ function AnchorPicker({
   }
   return (
     <div className="mt-6 flex flex-wrap items-end gap-3">
-      <label className="flex flex-col gap-1 text-sm text-muted">
+      <label className="flex max-w-full flex-col gap-1 text-sm text-muted">
         Start from
         <select
           value={anchors.some((anchor) => anchor.bookId === current) ? current : ''}
           disabled={busy}
           onChange={(event) => event.target.value && onPick(event.target.value)}
-          className="min-h-11 min-w-[18rem] rounded-full border border-line bg-raised px-4 text-cream"
+          className="min-h-11 min-w-[18rem] max-w-full rounded-full border border-line bg-raised px-4 text-cream"
         >
           <option value="">Choose a book you loved</option>
           {anchors.map((anchor) => (
@@ -273,7 +273,7 @@ function BridgeCard({
   const read = bridge.target.shelf === 'read'
   return (
     <Card>
-      {bridge.looser ? <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">A looser link</p> : null}
+      {bridge.looser ? <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">A looser link</p> : null}
       <div className="grid gap-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
         <End label={(bridge.anchor.rating ?? 0) >= 4 ? 'You loved' : 'Starting from'} end={bridge.anchor} />
         <span className="hidden font-serif text-3xl text-amber sm:block" aria-hidden="true">
@@ -297,7 +297,7 @@ function BridgeCard({
         <div className="mt-4 space-y-3 rounded-2xl border border-line p-4">
           {bridge.connections.map((connection) => (
             <div key={`${connection.axis}:${connection.anchorPhrase}`}>
-              <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">{AXIS_LABEL[connection.axis]}</p>
+              <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">{AXIS_LABEL[connection.axis]}</p>
               <p className="mt-1 text-sm">
                 <span className="text-cream">{bridge.anchor.title}: </span>
                 <span className="text-amber">{connection.anchorPhrase}</span>
@@ -356,7 +356,7 @@ function End({ label, end }: { label: string; end: BridgeView['anchor'] }) {
     <div className="flex gap-4">
       <Cover url={end.coverUrl} title={end.title} />
       <div className="min-w-0">
-        <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">{label}</p>
+        <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">{label}</p>
         <p className="mt-1 font-serif text-xl leading-tight text-white">{end.title}</p>
         <p className="text-sm text-muted">{end.authors.join(', ')}</p>
         <p className="mt-1 text-sm text-muted">
@@ -402,9 +402,9 @@ function History({ anchors, currentId, onRemoved }: { anchors: Anchor[]; current
     <section className="mt-12">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 className="font-serif text-2xl">Your bridges</h2>
-        <label className="flex items-center gap-2 text-sm text-muted">
+        <label className="flex max-w-full items-center gap-2 text-sm text-muted">
           From
-          <select value={filter} onChange={(event) => setFilter(event.target.value)} className="min-h-10 rounded-full border border-line bg-raised px-3 text-cream">
+          <select value={filter} onChange={(event) => setFilter(event.target.value)} className="min-h-10 min-w-0 rounded-full border border-line bg-raised px-3 text-cream">
             <option value="">Every book</option>
             {anchors.map((anchor) => (
               <option key={anchor.bookId} value={anchor.bookId}>

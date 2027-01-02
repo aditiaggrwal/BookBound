@@ -47,10 +47,10 @@ importers:
       '@bookbound/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@fontsource-variable/literata':
+        specifier: ^6.0.4
+        version: 6.0.4
       '@fontsource/dm-sans':
-        specifier: ^5.3.0
-        version: 5.3.0
-      '@fontsource/fraunces':
         specifier: ^5.3.0
         version: 5.3.0
       papaparse:
@@ -308,11 +308,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@fontsource-variable/literata@6.0.4':
+    resolution: {integrity: sha512-mdBp9KiE4lB8pTuHFcYV9w79dMENeeVehqZGRVpk8CvzS4QeNPG04HDkj/wTycHGRHQJdyTBBV64cZLfK7pkOA==}
+
   '@fontsource/dm-sans@5.3.0':
     resolution: {integrity: sha512-lYJtMXXO28q1z+yz+z8XKd0s4hXaa9QdkETzkyD760sidCv5heI86weYA0sx0Nc4pAMAQTUuyf4gO44cYKKS9g==}
-
-  '@fontsource/fraunces@5.3.0':
-    resolution: {integrity: sha512-LEHTOBiZufQzAvnAe2rZ8ZknbDS28Q9kzwb0L+gZJEmjLGr8hhZ/5NuHXwDuHBWhVXYoiGGXmrb0H6Ko/RrHTg==}
 
   '@hono/node-server@2.1.5':
     resolution: {integrity: sha512-MgP/I06GdvsilDspMk/qmRzpk8LOUStP6jFAbSRi40W09DhoyUn+Mj7eyKICPqeYKybOjVFLVIAQzvu1bfIa7Q==}
@@ -1269,9 +1269,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@fontsource/dm-sans@5.3.0': {}
+  '@fontsource-variable/literata@6.0.4': {}
 
-  '@fontsource/fraunces@5.3.0': {}
+  '@fontsource/dm-sans@5.3.0': {}
 
   '@hono/node-server@2.1.5(hono@4.13.13)':
     dependencies:

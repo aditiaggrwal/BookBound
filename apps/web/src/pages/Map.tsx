@@ -521,7 +521,7 @@ function SideCard({ children, className = '' }: { children?: ReactNode; classNam
 function Eyebrow({ icon, children, aside }: { icon?: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2.5 whitespace-nowrap text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">
+      <h2 className="flex items-center gap-2.5 whitespace-nowrap text-label font-medium uppercase tracking-[0.1em] text-[#e2b06a]">
         {icon}
         {children}
       </h2>
@@ -548,7 +548,7 @@ function MistCard({ lands, unreadCount, onOpen }: { lands: MapLand[]; unreadCoun
                   <OpenBookIcon size={20} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-serif text-[1.05rem] leading-tight text-white">{land.name}</span>
+                  <span className="block font-serif text-[1.1875rem] leading-tight text-white">{land.name}</span>
                   <span className="text-sm text-[#c9d2dc]">{land.unread.length} to read</span>
                 </span>
                 <span aria-hidden="true" className="text-[#c9d2dc]">
@@ -645,7 +645,7 @@ function NextBridgeCard({
                 <Cover url={bridge.target.coverUrl} title={bridge.target.title} />
               </span>
             </div>
-            <p className="mt-3 font-serif text-[1.1rem] leading-snug text-white">
+            <p className="mt-3 font-serif text-lg leading-snug text-white">
               You loved <em className="not-italic text-[#ffd79a]">{bridge.anchor.title}</em>. Try{' '}
               <em className="not-italic text-[#ffd79a]">{bridge.target.title}</em> next.
             </p>
@@ -777,7 +777,7 @@ function BridgePanel({
   ]
   return (
     <div>
-      <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">{read ? 'A bridge you crossed' : role === 'next' ? 'Your next bridge' : role === 'suggestion' ? 'A suggestion' : kept ? 'A bridge you kept' : 'A bridge'}</p>
+      <p className="text-label font-medium uppercase tracking-[0.1em] text-[#e2b06a]">{read ? 'A bridge you crossed' : role === 'next' ? 'Your next bridge' : role === 'suggestion' ? 'A suggestion' : kept ? 'A bridge you kept' : 'A bridge'}</p>
       <ol className="mt-2 space-y-1">
         {ends.map((item) => (
           <li key={item.key}>
@@ -790,8 +790,8 @@ function BridgePanel({
                 <Cover url={item.end.coverUrl} title={item.end.title} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[10px] font-medium uppercase tracking-[0.14em] text-[#93a3b5]">{item.label}</span>
-                <span className="block font-serif text-[1.05rem] leading-tight text-white">{item.end.title}</span>
+                <span className="block text-label font-medium uppercase tracking-[0.1em] text-[#93a3b5]">{item.label}</span>
+                <span className="block font-serif text-[1.1875rem] leading-tight text-white">{item.end.title}</span>
                 <span className="block truncate text-sm text-[#c9d2dc]">
                   {item.end.authors.join(', ')}
                   {item.end.land ? ` · ${item.end.toward ? 'toward ' : ''}${item.end.land}` : ''}
@@ -804,7 +804,7 @@ function BridgePanel({
           </li>
         ))}
       </ol>
-      <p className="mt-4 text-[0.95rem] leading-relaxed text-[#dfe6ee]">{bridge.explanation}</p>
+      <p className="mt-4 text-base leading-relaxed text-[#dfe6ee]">{bridge.explanation}</p>
       {bridge.connections.length > 0 ? (
         <ul className="mt-3 flex flex-wrap gap-1.5">
           {bridge.connections.map((connection) => (
@@ -1002,8 +1002,8 @@ function BookPanel({
               <Cover url={book.coverUrl} title={book.title} />
             </span>
             <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#e2b06a]">{status}</p>
-              <h2 className="mt-1 font-serif text-[1.3rem] leading-tight text-white">{book.title}</h2>
+              <p className="text-label font-medium uppercase tracking-[0.1em] text-[#e2b06a]">{status}</p>
+              <h2 className="mt-1 font-serif text-2xl leading-tight text-white">{book.title}</h2>
               <p className="mt-0.5 text-sm text-[#c9d2dc]">
                 {book.authors.join(', ')}
                 {book.year ? ` · ${book.year}` : ''}
@@ -1041,7 +1041,7 @@ function BookPanel({
             <dl className="mt-4 space-y-2">
               {MOOD_AXES.filter((axis) => book.moods[axis.key].length > 0).map((axis) => (
                 <div key={axis.key} className="flex gap-3">
-                  <dt className="w-12 shrink-0 pt-1 text-[10px] font-medium uppercase tracking-[0.14em] text-[#93a3b5]">{axis.label}</dt>
+                  <dt className="w-14 shrink-0 pt-1 text-label font-medium uppercase tracking-[0.1em] text-[#93a3b5]">{axis.label}</dt>
                   <dd className="flex flex-wrap gap-1.5">
                     {book.moods[axis.key].map((phrase) => (
                       <span key={phrase} className="rounded-full border border-[#c9d2dc]/25 px-2.5 py-0.5 text-xs text-[#dfe6ee]">
@@ -1055,7 +1055,7 @@ function BookPanel({
           ) : null}
           {book.description ? (
             <div className="mt-4">
-              <p className={`whitespace-pre-line text-[0.92rem] leading-relaxed text-[#c9d2dc] ${long && !more ? 'line-clamp-5' : ''}`}>{book.description}</p>
+              <p className={`whitespace-pre-line text-base leading-relaxed text-[#c9d2dc] ${long && !more ? 'line-clamp-5' : ''}`}>{book.description}</p>
               {long ? (
                 <button type="button" onClick={() => setMore((value) => !value)} className="mt-1 min-h-8 text-sm text-amber">
                   {more ? 'Show less' : 'Read more'}
@@ -1169,7 +1169,7 @@ function SelectionPanel({
       ) : null}
       {neighbours.length > 0 ? (
         <div className="mt-5 border-t border-white/10 pt-4">
-          <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">Shares books with</p>
+          <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">Shares books with</p>
           <ul className="mt-2 space-y-1">
             {neighbours.map((item) => {
               const otherId = item.fromLandId === land.id ? item.toLandId : item.fromLandId
@@ -1181,7 +1181,7 @@ function SelectionPanel({
                     onClick={() => onSelectPair(land.id, otherId)}
                     className="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-2 text-left text-sm text-[#dfe6ee] hover:bg-white/5"
                   >
-                    <span className="font-serif text-[1rem]">{otherName}</span>
+                    <span className="font-serif text-[1.1875rem]">{otherName}</span>
                     <span className="shrink-0 text-[#93a3b5]">
                       {item.bookCount} {item.bookCount === 1 ? 'book' : 'books'} <span aria-hidden="true">›</span>
                     </span>
@@ -1208,7 +1208,7 @@ function LandBridges({ bridges, onShow }: { bridges: BridgeView[]; onShow: (id: 
   const shown = all ? bridges : bridges.slice(0, BRIDGE_PREVIEW)
   return (
     <div className="my-4 border-y border-white/10 py-3">
-      <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">Bridges you kept</p>
+      <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">Bridges you kept</p>
       <ul className="mt-2 space-y-1">
         {shown.map((bridge) => (
           <li key={bridge.id}>
@@ -1217,7 +1217,7 @@ function LandBridges({ bridges, onShow }: { bridges: BridgeView[]; onShow: (id: 
               onClick={() => onShow(bridge.id)}
               className="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-white/5"
             >
-              <span className="min-w-0 font-serif text-[1rem] leading-snug text-[#dfe6ee]">
+              <span className="min-w-0 font-serif text-[1.1875rem] leading-snug text-[#dfe6ee]">
                 {bridge.anchor.title} <span className="text-[#93a3b5]">→</span> {bridge.target.title}
               </span>
               <span aria-hidden="true" className="shrink-0 text-[#93a3b5]">
@@ -1262,7 +1262,7 @@ function BookList({
   const count = total ?? books.length
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-[0.16em] text-[#93a3b5]">{eyebrow}</p>
+      <p className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">{eyebrow}</p>
       <h2 className={`mt-1 font-serif text-white ${compact ? 'text-lg' : 'text-2xl'}`}>{title}</h2>
       {note ? <p className="mt-1 text-sm text-muted">{note}</p> : null}
       {lead}
@@ -1279,7 +1279,7 @@ function BookList({
                   <Cover url={book.coverUrl} title={book.title} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-serif leading-tight text-white group-hover:text-[#e9c48c]">{book.title}</span>
+                  <span className="block font-serif text-[1.1875rem] leading-tight text-white group-hover:text-[#e9c48c]">{book.title}</span>
                   <span className="block text-sm text-muted">{book.authors.join(', ')}</span>
                   {book.phrase ? <span className="mt-1 block text-sm text-[#c4a36a]">{book.phrase}</span> : null}
                 </span>

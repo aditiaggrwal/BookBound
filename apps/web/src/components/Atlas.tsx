@@ -494,9 +494,9 @@ function Island({
             selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/85 shadow-[0_0_18px_rgba(233,196,140,0.3)]' : 'border-[#c9d2dc]/15 bg-[#0e1726]/60 group-hover:border-[#c9d2dc]/40 group-hover:bg-[#0e1726]/75'
           }`}
         >
-          <span className="w-min font-serif text-[11px] leading-[1.15] text-[#f4f7fb] sm:w-auto sm:text-[13px] sm:leading-tight xl:text-[15px]">{name.replace(' & ', '\u00a0& ')}</span>
+          <span className="w-min font-serif text-[13px] leading-[1.15] text-[#f4f7fb] sm:w-auto sm:text-xs sm:leading-tight xl:text-[15px] min-[87.5rem]:text-[17px]">{name.replace(' & ', '\u00a0& ')}</span>
           {/* A phone has room for the names only; the counts are in the panel an island opens. */}
-          <span className="hidden items-center gap-1 text-[10.5px] leading-none text-[#c9d2dc]/90 sm:flex xl:text-[11.5px]">
+          <span className="hidden items-center gap-1 text-xs leading-none text-[#c9d2dc]/90 sm:flex">
             <OpenBook />
             {count} read{unread > 0 ? <span className="text-[#93a3b5]">· {unread} to read</span> : null}
             {bridges > 0 ? (
@@ -550,8 +550,8 @@ function FogLand({
         </span>
         <span aria-hidden="true" className="unknown-label absolute inset-x-0 top-[22%] flex flex-col items-center text-center font-serif text-[#c9d2dc]">
           <span className="text-[2.6rem] leading-none text-[#b5bfcc]/90">?</span>
-          <span className="mt-3 hidden whitespace-nowrap text-[14px] sm:block xl:text-[15px]">The Unknown</span>
-          <span className="mt-1 hidden text-[13px] tracking-[0.2em] sm:block">???</span>
+          <span className="mt-3 hidden whitespace-nowrap text-base sm:block">The Unknown</span>
+          <span className="mt-1 hidden text-[15px] tracking-[0.2em] sm:block">???</span>
         </span>
       </button>
     </li>
@@ -605,8 +605,8 @@ function labelBox(land: AtlasLand, spot: Spot, stageWidth: number, ratio: number
   const place = placeFor(spot, ratio)
   const stageHeight = stageWidth / ratio
   const phone = stageWidth < 600
-  const width = phone ? 76 : Math.max(150, land.name.length * 8.5 + 28)
-  const height = phone ? 34 : 46
+  const width = phone ? 88 : Math.max(168, land.name.length * 9.6 + 28)
+  const height = phone ? 38 : 52
   const middle = place.left + place.width / 2
   const top = place.top + place.width * ratio * LABEL_AT
   const halfAcross = stageWidth > 0 ? (width / 2 / stageWidth) * 100 : 0
