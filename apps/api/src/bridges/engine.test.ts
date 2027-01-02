@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   bridgeStatus,
+  candidateTier,
   checkExplanation,
   commonnessWeight,
   countWords,
+  MAX_REPEATS,
   pickBridge,
   rankCandidates,
   relativeCloseness,
@@ -133,6 +135,26 @@ describe('pickBridge', () => {
   it('stays home when the dial asks for the familiar', () => {
     const ranked = rankCandidates(nightCircus, [home, away], { surprise: 0 })
     expect(pickBridge(nightCircus, ranked, 0)?.book.id).toBe('home')
+  })
+})
+
+describe('repeats', () => {
+  // Two books the anchor matches equally, apart from a slight edge to the first.
+  const first = book('first', 'First', addie.tags, { landId: 'longing' })
+  const second = book('second', 'Second', [...addie.tags.slice(0, 2), tag('idea', 'identity and being noticed')], { landId: 'longing' })
+  const top = (times: number) => rankCandidates(nightCircus, [first, second], { suggested: new Map([['first', times]]) })[0]?.book.id
+
+  it('lets a near-equal book through once the best one has been suggested from elsewhere', () => {
+    expect(top(0)).toBe('first')
+    expect(top(MAX_REPEATS)).toBe('second')
+  })
+
+  it('puts a worn book behind every solid match, but still offers it when there is nothing else', () => {
+    const ranked = rankCandidates(nightCircus, [first, second], { suggested: new Map([['first', MAX_REPEATS]]) })
+    expect(ranked.map((item) => candidateTier(item))).toEqual([0, 1])
+    const alone = rankCandidates(nightCircus, [first], { suggested: new Map([['first', 50]]) })
+    expect(pickBridge(nightCircus, alone)?.book.id).toBe('first')
+    expect(alone[0]?.looser).toBe(false)
   })
 })
 
