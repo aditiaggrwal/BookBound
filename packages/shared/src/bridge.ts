@@ -127,7 +127,8 @@ export type BridgeView = {
   explanation: string
   explanationSource: 'model' | 'template'
   anchor: BridgeEnd
-  target: BridgeEnd & { onShelf: boolean }
+  // shelf and dateRead are the reader's own, when the book is in their library.
+  target: BridgeEnd & { onShelf: boolean; shelf: string | null; dateRead: string | null }
   connections: BridgeConnection[]
   createdAt: string
 }
