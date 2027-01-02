@@ -87,7 +87,7 @@ export async function readMap(db: Database, userId: string) {
         toLand: land.name,
         unknown: true,
         bookCount: shown.length,
-        books: shown.slice(0, LINK_BOOKS),
+        books: shown,
       })
     }
     return { id: land.id, name: land.name, biome: land.biome, x: land.x, y: land.y, nearId, bookCount: land.bookIds.length }

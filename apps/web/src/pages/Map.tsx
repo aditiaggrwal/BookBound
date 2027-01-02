@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { anchorLabel, type BookDetail, type BridgeView, type DismissReason } from '@bookbound/shared'
+import { anchorLabel, MAX_LANDS, type BookDetail, type BridgeView, type DismissReason } from '@bookbound/shared'
 import { Atlas } from '../components/Atlas'
 import { DismissReasons } from '../components/DismissReasons'
 import { MarkRead, type ReadResult } from '../components/MarkRead'
@@ -296,6 +296,7 @@ export function MapPage() {
           pair={pair}
           link={selectedLink}
           links={links}
+          landCount={lands.length}
           bridges={landBridges}
           onSelectLand={selectLand}
           onSelectPair={selectPair}
@@ -344,7 +345,7 @@ export function MapPage() {
               unread: land.unread.length,
               bridges: tucked.filter((bridge) => touches(bridge, land.id)).length,
             }))}
-            unknown={(payload.unknown ?? []).map((land) => ({ id: land.id, name: land.name, x: land.x, y: land.y }))}
+            unknown={(payload.unknown ?? []).map((land) => ({ id: land.id, name: land.name, count: land.bookCount, x: land.x, y: land.y }))}
             selectedIds={litIds}
             onSelect={(id) => {
               setTrail([])
@@ -1089,6 +1090,7 @@ function SelectionPanel({
   pair,
   link,
   links,
+  landCount,
   bridges,
   onSelectLand,
   onSelectPair,
@@ -1099,6 +1101,7 @@ function SelectionPanel({
   pair: LandLink | null
   link: LandLink | null
   links: LandLink[]
+  landCount: number
   // Kept bridges that touch the open land.
   bridges: BridgeView[]
   onSelectLand: (id: string) => void
@@ -1110,8 +1113,12 @@ function SelectionPanel({
     return (
       <BookList
         eyebrow="The Unknown"
-        title={`Toward ${link.toLand}`}
-        note={`Unread books that lean ${link.toLand}. You have not read enough of that mood for a land yet. They share a thread with ${link.fromLand}.`}
+        title="Books without a land"
+        note={`${link.bookCount} ${link.bookCount === 1 ? 'book' : 'books'} on your to-read shelf that no land on your map is close enough to. ${
+          landCount < MAX_LANDS
+            ? 'When you have read some that are alike, they can rise as a land of their own.'
+            : `Your map is full, with ${MAX_LANDS} lands, so they stay together here.`
+        }`}
         books={link.books}
         onOpen={onOpenBook}
         total={link.bookCount}
