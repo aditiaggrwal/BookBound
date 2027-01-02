@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import type { BridgeConnection, BridgeSource, BridgeView, DismissReason, Steering } from '@bookbound/shared'
+import { MarkRead, type ReadResult } from '../components/MarkRead'
 import { Button, Card, Cover, Notice, SkeletonRows } from '../components/ui'
 import { dismissedEffect, dismissedLabel, DismissReasons } from '../components/DismissReasons'
 import { api, ApiError } from '../lib/api'
@@ -40,10 +41,13 @@ export function BridgePage() {
   const [removed, setRemoved] = useState(0)
   const [steering, setSteering] = useState<Steering | null>(null)
 
-  useEffect(() => {
-    void api<{ anchors: Anchor[] }>('/api/bridges/anchors')
+  const loadAnchors = () =>
+    api<{ anchors: Anchor[] }>('/api/bridges/anchors')
       .then((body) => setAnchors(body.anchors))
-      .catch(() => setAnchors([]))
+      .catch(() => setAnchors((current) => current ?? []))
+
+  useEffect(() => {
+    void loadAnchors()
     void api<{ source: BridgeSource }>('/api/bridges/source')
       .then((body) => setSource(body.source))
       .catch(() => setSource('discover'))
@@ -118,6 +122,17 @@ export function BridgePage() {
     }
   }
 
+  function onRead(result: ReadResult) {
+    setBridge((current) =>
+      current && current.target.bookId === result.bookId
+        ? { ...current, target: { ...current.target, shelf: result.shelf, onShelf: false, rating: result.rating, dateRead: result.dateRead } }
+        : current,
+    )
+    setHistoryKey((key) => key + 1)
+    // A book rated highly becomes a place to start from.
+    void loadAnchors()
+  }
+
   return (
     <div className="pt-2">
       <h1 className="font-serif text-4xl">Bridges</h1>
@@ -144,6 +159,7 @@ export function BridgePage() {
             bridge={bridge}
             busy={busy}
             onSave={() => void act('save')}
+            onRead={onRead}
             onDismiss={(reason) => void act('dismiss', reason)}
             onAnother={() => void generate(bridge.anchor.bookId, [...skip, bridge.target.bookId])}
           />
@@ -241,17 +257,20 @@ function BridgeCard({
   bridge,
   busy,
   onSave,
+  onRead,
   onDismiss,
   onAnother,
 }: {
   bridge: BridgeView
   busy: boolean
   onSave: () => void
+  onRead: (result: ReadResult) => void
   onDismiss: (reason: DismissReason | null) => void
   onAnother: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
-  const saved = bridge.status === 'saved' || bridge.status === 'crossed'
+  const saved = bridge.status === 'saved'
+  const read = bridge.target.shelf === 'read'
   return (
     <Card>
       {bridge.looser ? <p className="text-[11px] uppercase tracking-[0.16em] text-[#93a3b5]">A looser link</p> : null}
@@ -260,7 +279,7 @@ function BridgeCard({
         <span className="hidden font-serif text-3xl text-amber sm:block" aria-hidden="true">
           →
         </span>
-        <End label={bridge.target.onShelf ? 'Leads to, from your to-read shelf' : 'Leads to, new to you'} end={bridge.target} />
+        <End label={read ? 'Led to, and you read it' : bridge.target.onShelf ? 'Leads to, from your to-read shelf' : 'Leads to, new to you'} end={bridge.target} />
       </div>
 
       <ul className="mt-5 flex flex-wrap gap-2" aria-label="Connections">
@@ -295,7 +314,7 @@ function BridgeCard({
         </div>
       ) : null}
 
-      {bridge.status === 'dismissed' ? (
+      {bridge.status === 'dismissed' && !read ? (
         <div className="mt-5 rounded-2xl border border-line p-4">
           <p className="mb-3 text-sm text-cream">
             What put you off? <span className="text-muted">Optional.</span>
@@ -308,20 +327,25 @@ function BridgeCard({
       ) : null}
 
       <div className="mt-5 flex flex-wrap gap-3">
-        <Button onClick={onSave} disabled={busy || saved || bridge.status === 'dismissed'}>
-          {bridge.status === 'crossed' ? 'You read this' : saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this bridge' : 'Add to TBR'}
-        </Button>
+        {read ? null : (
+          <Button onClick={onSave} disabled={busy || saved || bridge.status === 'dismissed'}>
+            {saved ? 'Added to your mist' : bridge.target.onShelf ? 'Keep this bridge' : 'Add to TBR'}
+          </Button>
+        )}
         <Button tone="quiet" onClick={onAnother} disabled={busy}>
           Try another bridge
         </Button>
         <Button tone="quiet" onClick={() => setExpanded((value) => !value)}>
           {expanded ? 'Hide connection' : 'View connection'}
         </Button>
-        {!saved && bridge.status !== 'dismissed' ? (
+        {!read && !saved && bridge.status !== 'dismissed' ? (
           <Button tone="quiet" onClick={() => onDismiss(null)} disabled={busy}>
             Not for me
           </Button>
         ) : null}
+      </div>
+      <div className="mt-4 max-w-sm">
+        <MarkRead key={bridge.target.bookId} book={bridge.target} disabled={busy} onSaved={onRead} />
       </div>
     </Card>
   )
@@ -404,7 +428,7 @@ function History({ anchors, currentId, onRemoved }: { anchors: Anchor[]; current
                 <span className="text-muted"> → </span>
                 <span className="font-serif text-lg">{row.target.title}</span>
               </span>
-              <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{row.status === 'dismissed' ? dismissedLabel(row.reason) : STATUS_LABEL[row.status]}</span>
+              <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{row.target.shelf === 'read' ? 'Read' : row.status === 'dismissed' ? dismissedLabel(row.reason) : STATUS_LABEL[row.status]}</span>
             </Link>
             {confirmId === row.id ? (
               <span className="flex items-center gap-1 py-2">

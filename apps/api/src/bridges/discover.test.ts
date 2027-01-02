@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  chooseStock,
   discoveryQueries,
+  lovedSubjects,
+  readerStanding,
   parseTagSubjects,
   rankDiscoveries,
   specificSubjects,
@@ -130,5 +133,53 @@ describe('strongestTags', () => {
     }
     const weight = (phrase: string) => (phrase === 'cozy warmth' ? 0.3 : 1)
     expect(strongestTags(book, weight, 2).map((item) => item.phrase)).toEqual(['grief and rebuilding', 'uncanny wonder'])
+  })
+})
+
+describe('readerStanding', () => {
+  it('puts a well-read, well-liked book above an obscure record', () => {
+    expect(readerStanding({ readers: 900, ratingAverage: 4.4, ratingCount: 80 })).toBeGreaterThan(readerStanding({ readers: 2, ratingAverage: null, ratingCount: 0 }))
+  })
+
+  it('does not trust a perfect score from one reader, and says nothing without counts', () => {
+    const one = readerStanding({ readers: 100, ratingAverage: 5, ratingCount: 1 })
+    expect(one).toBeLessThan(readerStanding({ readers: 100, ratingAverage: 4.5, ratingCount: 60 }))
+    expect(readerStanding({})).toBe(0)
+  })
+})
+
+describe('lovedSubjects', () => {
+  const rated = (subject: string, loved: number, other: number) => [
+    ...Array.from({ length: loved }, () => ({ subjects: ['Fiction', subject], loved: true })),
+    ...Array.from({ length: other }, () => ({ subjects: ['Fiction', subject], loved: false })),
+  ]
+
+  it('keeps headings on loved books, and drops broad ones, rare ones and ones on books they did not like', () => {
+    const books = [...rated('Circus', 5, 1), ...rated('Sailing', 2, 0), ...rated('Tax law', 3, 7)]
+    expect(lovedSubjects(books, 10)).toEqual(['Circus'])
+  })
+})
+
+describe('chooseStock', () => {
+  const rated = Array.from({ length: 50 }, () => ({ subjects: ['Circus'], year: 2015, loved: true }))
+  const read = (key: string, options: Partial<BookCandidate> = {}) => found(key, `Title ${key}`, { authors: [`Author ${key}`], readers: 300, year: 2015, ...options })
+  const choose = (lists: BookCandidate[][], options: Partial<Parameters<typeof chooseStock>[1]> = {}) =>
+    chooseStock(lists.map((books, index) => ({ subject: `s${index}`, books })), { rated, owned: [], limit: 10, ...options }).map((book) => book.openLibraryKey?.replace('/works/', ''))
+
+  it('takes turns between subjects, and counts a book found twice once', () => {
+    expect(choose([[read('a'), read('b'), read('c')], [read('a'), read('d')]], { limit: 3 })).toEqual(['a', 'd', 'b'])
+  })
+
+  it('leaves out owned books in any edition, obscure records, later volumes and a third book by one author', () => {
+    const owned = [{ title: 'Title mine', authors: ['Author mine'], openLibraryKey: null }]
+    const same = ['p', 'q', 'r'].map((key) => read(key, { authors: ['One Author'] }))
+    expect(choose([[read('mine'), read('obscure', { readers: 3 }), read('late', { title: 'Saga (Saga #3)' }), ...same]], { owned })).toEqual(['p', 'q'])
+  })
+
+  it('leaves out kinds and years of book the reader hardly reads, unless they do read them', () => {
+    const list = [read('kids', { subjects: ['Juvenile fiction'] }), read('old', { year: 1890 }), read('fits')]
+    expect(choose([list])).toEqual(['fits'])
+    const reads = [...rated, ...Array.from({ length: 30 }, () => ({ subjects: ['Juvenile fiction'], year: 1890, loved: true }))]
+    expect(choose([list], { rated: reads })?.sort()).toEqual(['fits', 'kids', 'old'])
   })
 })

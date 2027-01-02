@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "test": "vitest run",
+    "stock": "tsx src/stock.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

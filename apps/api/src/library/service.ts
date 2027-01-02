@@ -38,6 +38,48 @@ export async function updateLibraryBook(db: Database, userId: string, userBookId
   return { userBookId: entry.id, ...next }
 }
 
+/**
+ * Records that the reader has read a book, with a rating and a finish date when they give them. The book can be one
+ * that was only suggested to them, so it joins their library if it is not there yet. Fields left out stay as they are.
+ */
+export async function markBookRead(db: Database, userId: string, bookId: string, body: unknown) {
+  const input = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  const parsed = parseLibraryPatch({
+    shelf: 'read',
+    ...('rating' in input ? { rating: input.rating } : {}),
+    ...('dateRead' in input ? { dateRead: input.dateRead } : {}),
+  })
+  if (!parsed.ok) throw new HttpError(parsed.message, 400)
+  const { rating, dateRead } = parsed.patch
+  const [book] = await db.select({ id: books.id }).from(books).where(eq(books.id, bookId)).limit(1)
+  if (!book) throw new HttpError('That book could not be found.', 404)
+  const find = () =>
+    db
+      .select()
+      .from(userBooks)
+      .where(and(eq(userBooks.userId, userId), eq(userBooks.bookId, bookId)))
+      .limit(1)
+  let [entry] = await find()
+  if (!entry) {
+    await db
+      .insert(userBooks)
+      .values({ id: crypto.randomUUID(), userId, bookId, shelf: 'read', rating: null, dateRead: null, dateAdded: today(), source: 'app', reviewText: null })
+      .onConflictDoNothing()
+    await enqueueEnrichment(db, bookId)
+    ;[entry] = await find()
+  }
+  if (!entry) throw new Error('The book was not saved.')
+  const next = { shelf: 'read' as const, rating: rating === undefined ? entry.rating : rating, dateRead: dateRead === undefined ? entry.dateRead : dateRead }
+  const problem = datesProblem(entry.dateStarted, next.dateRead)
+  if (problem) throw new HttpError(problem, 400)
+  await db
+    .update(userBooks)
+    // A later import keeps a rating that was changed here.
+    .set({ ...next, ratingChangedInApp: entry.ratingChangedInApp || next.rating !== entry.rating })
+    .where(eq(userBooks.id, entry.id))
+  return { bookId, ...next }
+}
+
 /** Takes a book off the reader's shelves. The book stays in the shared catalog, with its tags. */
 export async function removeLibraryBook(db: Database, userId: string, userBookId: string) {
   const entry = await ownEntry(db, userId, userBookId)

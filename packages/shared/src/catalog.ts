@@ -12,6 +12,9 @@ type SearchDoc = {
   first_publish_year?: number
   subject?: string[]
   language?: string[]
+  ratings_average?: number
+  ratings_count?: number
+  readinglog_count?: number
 }
 
 const cache = new Map<string, { at: number; value: BookCandidate[] }>()
@@ -68,6 +71,9 @@ export function mapSearchDoc(doc: SearchDoc): BookCandidate | null {
     description: null,
     language: doc.language?.includes('eng') ? 'eng' : (doc.language?.[0] ?? null),
     source: 'open-library',
+    readers: doc.readinglog_count ?? 0,
+    ratingAverage: doc.ratings_average ?? null,
+    ratingCount: doc.ratings_count ?? 0,
   }
 }
 
@@ -105,15 +111,17 @@ async function fetchJson(url: string, timeoutMs = 8000): Promise<unknown> {
   }
 }
 
-export async function searchOpenLibrary(params: { q?: string; title?: string; author?: string; isbn?: string; subject?: string; limit?: number }): Promise<BookCandidate[]> {
+export async function searchOpenLibrary(params: { q?: string; title?: string; author?: string; isbn?: string; subject?: string; language?: string; sort?: 'readinglog' | 'rating'; limit?: number }): Promise<BookCandidate[]> {
   const query = new URLSearchParams()
   if (params.q) query.set('q', params.q)
   if (params.title) query.set('title', params.title)
   if (params.author) query.set('author', params.author)
   if (params.isbn) query.set('isbn', params.isbn)
   if (params.subject) query.set('subject', params.subject)
+  if (params.language) query.set('language', params.language)
+  if (params.sort) query.set('sort', params.sort)
   query.set('limit', String(params.limit ?? 5))
-  query.set('fields', 'key,title,author_name,isbn,cover_i,first_publish_year,subject,language')
+  query.set('fields', 'key,title,author_name,isbn,cover_i,first_publish_year,subject,language,ratings_average,ratings_count,readinglog_count')
   const key = query.toString()
   const cached = recall(key)
   if (cached) return cached

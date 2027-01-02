@@ -12,6 +12,7 @@
     "atlas:art": "node scripts/atlas-art.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:reembed": "pnpm --filter @bookbound/worker reembed",
+    "db:stock": "pnpm --filter @bookbound/api stock",
     "prepare": "git config core.hooksPath .githooks || true",
     "db:requeue": "pnpm --filter @bookbound/worker requeue"
   }

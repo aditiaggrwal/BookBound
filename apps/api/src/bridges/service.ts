@@ -162,10 +162,21 @@ function ready(book: LoadedBook | undefined): book is LoadedBook {
   return Boolean(book && !book.thin && book.vectors.combined && book.tags.some((tag) => tag.usable))
 }
 
+// For each book, how many other starting books have already led the reader to it. The same book asked about twice
+// counts once, so asking again can give the same answer.
+async function suggestedFromOthers(db: Database, userId: string, anchorId: string): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ bookId: bridges.targetBookId, times: sql<number>`count(distinct ${bridges.anchorBookId})::int` })
+    .from(bridges)
+    .where(and(eq(bridges.userId, userId), ne(bridges.anchorBookId, anchorId)))
+    .groupBy(bridges.targetBookId)
+  return new Map(rows.map((row) => [row.bookId, row.times]))
+}
+
 type Taste = { signals: TasteSignal[]; reasons: TurnedDownFor }
 
 // Every book the reader has an opinion on: the ones they rated, and the ones they turned down on a bridge.
-async function readerTaste(db: Database, userId: string): Promise<Taste> {
+export async function readerTaste(db: Database, userId: string): Promise<Taste> {
   const [rated, turnedDown] = await Promise.all([
     db.select({ bookId: userBooks.bookId, rating: userBooks.rating }).from(userBooks).where(and(eq(userBooks.userId, userId), sql`${userBooks.rating} > 0`)),
     turnedDownBooks(db, userId),
@@ -282,6 +293,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   const taste = await readerTaste(db, userId)
   const aversion = buildAversion(taste.signals, taste.reasons, [...anchorBooks.values()])
   const appeal = buildAppeal(taste.signals)
+  const suggested = await suggestedFromOthers(db, userId, anchor.id)
   const source = options.source ?? (await bridgeSource(db, userId))
 
   const fromShelf = () => {
@@ -308,7 +320,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
       .orderBy(sql`${bookEmbeddings.embedding} <=> ${JSON.stringify(anchor.vectors.combined)}::vector`)
       .limit(CATALOG_CANDIDATES)
     let pool = [...(await loadBooks(db, userId, nearest.map((row) => row.bookId))).values()].filter(ready).filter((book) => !taken(book))
-    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, ...measures, aversion, appeal }).filter((candidate) => candidateTier(candidate) === 0)
+    const solid = rankCandidates(anchor, pool, { surprise, exclude: beyond, ...measures, aversion, appeal, suggested }).filter((candidate) => candidateTier(candidate) === 0)
     if (source === 'discover' && solid.length < MIN_SOLID_CANDIDATES) {
       const found = await discoverBooks(db, userId, anchor, { weight, exclude: beyond, aversion })
       const fresh = found.ready.filter((id) => !pool.some((book) => book.id === id))
@@ -325,7 +337,7 @@ export async function generateBridge(db: Database, userId: string, options: Gene
   for (const gather of order) {
     const { pool, exclude: excluded } = await gather()
     if (pool.length === 0) continue
-    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, ...measures, aversion, appeal }), surprise)
+    const pick = pickBridge(anchor, rankCandidates(anchor, pool, { surprise, exclude: excluded, ...measures, aversion, appeal, suggested }), surprise)
     if (pick && (!best || candidateTier(pick) < candidateTier(best))) best = pick
     if (best && (candidateTier(best) === 0 || source === 'shelf')) break
   }
@@ -424,7 +436,7 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
   const [bookRows, shelfRows] = await Promise.all([
     db.select({ id: books.id, title: books.title, authors: books.authors, coverUrl: books.coverUrl }).from(books).where(inArray(books.id, ids)),
     db
-      .select({ bookId: userBooks.bookId, rating: userBooks.rating, shelf: userBooks.shelf })
+      .select({ bookId: userBooks.bookId, rating: userBooks.rating, shelf: userBooks.shelf, dateRead: userBooks.dateRead })
       .from(userBooks)
       .where(and(eq(userBooks.userId, userId), inArray(userBooks.bookId, ids))),
   ])
@@ -472,6 +484,8 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
           ...landFor(target.id, row.targetLand),
           rating: shelf.get(target.id)?.rating ?? null,
           onShelf: shelf.get(target.id)?.shelf === 'to-read',
+          shelf: shelf.get(target.id)?.shelf ?? null,
+          dateRead: shelf.get(target.id)?.dateRead ?? null,
         },
       },
     ]
