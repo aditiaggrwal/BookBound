@@ -9,7 +9,6 @@
     "dev": "node scripts/dev.mjs",
     "test": "node scripts/run.mjs test",
     "typecheck": "node scripts/run.mjs typecheck",
-    "atlas:art": "node scripts/atlas-art.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:reembed": "pnpm --filter @bookbound/worker reembed",
     "db:stock": "pnpm --filter @bookbound/api stock",

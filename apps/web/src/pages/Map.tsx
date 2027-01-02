@@ -393,7 +393,7 @@ export function MapPage() {
           />
         ) : (
           <div className="absolute inset-0 bg-[#0c1424]">
-            <img src="/atlas/sea.svg" alt="" className="h-full w-full object-cover opacity-70" />
+            <img src="/atlas/sea.jpg" alt="" className="h-full w-full object-cover opacity-70" />
             <span className="sr-only">Loading your map</span>
           </div>
         )}
