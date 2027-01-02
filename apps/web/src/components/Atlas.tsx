@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { bendAround, type Box } from '../lib/curve'
 
 const STAGE_RATIO = 6 / 5
 
@@ -218,14 +219,15 @@ export function Atlas({
   onSelectBook: (bookId: string, routeId: string) => void
 }) {
   const frame = useRef<HTMLDivElement>(null)
-  const [ratio, setRatio] = useState(STAGE_RATIO)
+  const [stage, setStage] = useState({ width: 0, ratio: STAGE_RATIO })
+  const { ratio } = stage
   useEffect(() => {
     const el = frame.current
     if (!el) return
     const update = () => {
       const width = el.clientWidth
       const height = el.clientHeight
-      if (width > 0 && height > 0) setRatio(width / height)
+      if (width > 0 && height > 0) setStage({ width, ratio: width / height })
     }
     update()
     const observer = new ResizeObserver(update)
@@ -234,6 +236,10 @@ export function Atlas({
   }, [])
   const selectedLink = links.find((link) => link.id === selectedLinkId) ?? null
   const spots = spotsFor(lands, unknown, ratio)
+  const labels = [
+    ...lands.map((land) => labelBox(land, spots.get(land.id)!, stage.width, ratio)),
+    ...unknown.map((land) => unknownBox(spots.get(land.id)!, ratio)),
+  ]
   const drawn = links
     .map((link) => {
       const d = pathBetween(spots, link.fromId, link.toId, ratio)
@@ -247,7 +253,7 @@ export function Atlas({
   const fadedRoute = (route: AtlasRoute) =>
     anySelected && selectedRouteId !== route.id && !selectedIds.some((id) => route.fromId === id || route.toId === id)
   const drawnRoutes = routes
-    .map((route) => ({ route, geometry: routeGeometry(spots, route, ratio) }))
+    .map((route) => ({ route, geometry: routeGeometry(spots, route, ratio, labels) }))
     .filter((item): item is { route: AtlasRoute; geometry: RouteGeometry } => item.geometry !== null)
     // Kept routes underneath, the next bridge on top.
     .sort((a, b) => Number(a.route.kind === 'next') - Number(b.route.kind === 'next'))
@@ -461,9 +467,9 @@ function Island({
           event.stopPropagation()
           onSelect(id)
         }}
-        className={`group relative block w-full ${selected ? 'z-20' : ''}`}
+        className="group relative block w-full"
       >
-        <span className="relative block aspect-square w-full">
+        <span className={`relative block aspect-square w-full ${selected ? 'z-20' : ''}`}>
           <span
             className={`relative block h-full w-full transition duration-200 ${
               selected ? 'scale-105' : 'group-hover:scale-[1.03]'
@@ -479,16 +485,18 @@ function Island({
             />
           </span>
         </span>
-        {/* The name sits in the water just off the island's shore, centred under it, so it is clear which island it names. */}
+        {/* The name sits in the water just off the island's shore, centred under it, so it is clear which island it names.
+            It stays above the bridges, for when a line has no clear way round. */}
         <span
           aria-hidden="true"
           style={{ top: `${LABEL_AT * 100}%` }}
-          className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-[3px] whitespace-nowrap rounded-[10px] border px-2.5 py-1 text-center shadow-[0_4px_16px_rgba(4,8,16,0.45)] backdrop-blur-sm transition duration-200 ${
+          className={`absolute left-1/2 z-[33] flex w-max -translate-x-1/2 flex-col items-center gap-[3px] rounded-[10px] border px-1.5 py-0.5 sm:whitespace-nowrap sm:px-2.5 sm:py-1 text-center shadow-[0_4px_16px_rgba(4,8,16,0.45)] backdrop-blur-sm transition duration-200 ${
             selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/85 shadow-[0_0_18px_rgba(233,196,140,0.3)]' : 'border-[#c9d2dc]/15 bg-[#0e1726]/60 group-hover:border-[#c9d2dc]/40 group-hover:bg-[#0e1726]/75'
           }`}
         >
-          <span className="font-serif text-[13px] leading-tight text-[#f4f7fb] xl:text-[15px]">{name}</span>
-          <span className="flex items-center gap-1 text-[10.5px] leading-none text-[#c9d2dc]/90 xl:text-[11.5px]">
+          <span className="w-min font-serif text-[11px] leading-[1.15] text-[#f4f7fb] sm:w-auto sm:text-[13px] sm:leading-tight xl:text-[15px]">{name.replace(' & ', '\u00a0& ')}</span>
+          {/* A phone has room for the names only; the counts are in the panel an island opens. */}
+          <span className="hidden items-center gap-1 text-[10.5px] leading-none text-[#c9d2dc]/90 sm:flex xl:text-[11.5px]">
             <OpenBook />
             {count} read{unread > 0 ? <span className="text-[#93a3b5]">· {unread} to read</span> : null}
             {bridges > 0 ? (
@@ -591,6 +599,28 @@ function placeFor(anchor: Spot, ratio: number) {
   }
 }
 
+// Roughly where an island's label lies, in percent of the map, with a little water around it. On a phone the name
+// wraps onto two lines and stands alone; elsewhere the counts sit under it.
+function labelBox(land: AtlasLand, spot: Spot, stageWidth: number, ratio: number): Box {
+  const place = placeFor(spot, ratio)
+  const stageHeight = stageWidth / ratio
+  const phone = stageWidth < 600
+  const width = phone ? 76 : Math.max(150, land.name.length * 8.5 + 28)
+  const height = phone ? 34 : 46
+  const middle = place.left + place.width / 2
+  const top = place.top + place.width * ratio * LABEL_AT
+  const halfAcross = stageWidth > 0 ? (width / 2 / stageWidth) * 100 : 0
+  const down = stageHeight > 0 ? (height / stageHeight) * 100 : 0
+  return { left: middle - halfAcross, right: middle + halfAcross, top: top - 1, bottom: top + down }
+}
+
+// The question mark and name across the upper half of an Unknown land.
+function unknownBox(spot: Spot, ratio: number): Box {
+  const place = placeFor(spot, ratio)
+  const height = place.width * ratio
+  return { left: place.left + place.width * 0.25, right: place.left + place.width * 0.75, top: place.top + height * 0.2, bottom: place.top + height * 0.72 }
+}
+
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value))
 }
@@ -673,7 +703,7 @@ function PinCover({ book }: { book: { title: string; coverUrl: string | null } }
   const [failed, setFailed] = useState(false)
   if (!book.coverUrl || failed) {
     return (
-      <span className="flex h-11 w-8 items-center justify-center rounded-[3px] bg-[#2a3448] px-0.5 text-center font-serif text-[8px] leading-tight text-[#dfe6ee] xl:h-14 xl:w-10">
+      <span className="flex h-9 w-[26px] items-center justify-center rounded-[3px] bg-[#2a3448] px-0.5 text-center font-serif text-[8px] leading-tight text-[#dfe6ee] sm:h-11 sm:w-8 xl:h-14 xl:w-10">
         {book.title.slice(0, 24)}
       </span>
     )
@@ -684,7 +714,7 @@ function PinCover({ book }: { book: { title: string; coverUrl: string | null } }
       alt=""
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className="block h-11 w-8 rounded-[3px] object-cover xl:h-14 xl:w-10"
+      className="block h-9 w-[26px] rounded-[3px] object-cover sm:h-11 sm:w-8 xl:h-14 xl:w-10"
     />
   )
 }
@@ -693,7 +723,7 @@ type RouteGeometry = { d: string; start: { x: number; y: number }; end: { x: num
 
 // Pins stand on the upper part of each island. A bridge inside one land loops out over the sea and back;
 // one leading off the map ends in open water beside the land it starts from.
-function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeometry | null {
+function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number, labels: Box[]): RouteGeometry | null {
   const from = route.fromId ? spots.get(route.fromId) : undefined
   const to = route.toId ? spots.get(route.toId) : undefined
   if (!from && !to) return null
@@ -716,9 +746,8 @@ function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeo
   const end = to ? pin(to) : offshore(start)
   const bow = Math.min(12, Math.hypot(end.x - start.x, end.y - start.y) * 0.22)
   const midY = (start.y + end.y) / 2
-  const cx = (start.x + end.x) / 2
-  const cy = midY + (midY < 48 ? bow : -bow)
-  return { d: `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`, start, end }
+  const control = bendAround(start, end, midY < 48 ? bow : -bow, labels)
+  return { d: `M ${start.x} ${start.y} Q ${control.x} ${control.y} ${end.x} ${end.y}`, start, end }
 }
 
 const SHIPS = ['/atlas/ship-b.png', '/atlas/ship-c.png', '/atlas/ship-a.png']

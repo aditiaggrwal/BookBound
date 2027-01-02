@@ -330,7 +330,7 @@ export function MapPage() {
     <div ref={pageRef} className="flex h-full flex-col gap-3 overflow-auto px-3 pb-3 sm:px-4 xl:flex-row xl:overflow-hidden">
       <section
         aria-label="Your reading atlas"
-        className="relative min-h-[26rem] shrink-0 overflow-hidden rounded-2xl border border-[#c9d2dc]/20 sm:min-h-[34rem] xl:min-h-0 xl:flex-1"
+        className="relative min-h-[30rem] shrink-0 overflow-hidden rounded-2xl border border-[#c9d2dc]/20 sm:min-h-[34rem] xl:min-h-0 xl:flex-1"
       >
         {payload ? (
           <Atlas
@@ -411,29 +411,6 @@ export function MapPage() {
             </Notice>
           </div>
         ) : null}
-        {payload && lands.length > 0 && changes.items.length > 0 && !hasDetail ? (
-          <div className="absolute left-4 top-4 z-40 max-w-sm rounded-2xl border border-[#c9d2dc]/30 bg-[#0e1726]/90 px-4 py-3 text-sm text-[#dfe6ee] backdrop-blur-md">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[12px] font-medium uppercase tracking-[0.16em] text-[#e2b06a]">Since your last visit</p>
-                <ul className="mt-1.5 list-none space-y-0.5 p-0">
-                  {changes.items.map((change) => (
-                    <li key={change}>{change}</li>
-                  ))}
-                </ul>
-              </div>
-              <button type="button" onClick={changes.dismiss} aria-label="Dismiss map changes" className="min-h-8 px-1 text-[#c9d2dc] hover:text-white">
-                ×
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {payload && lands.length > 0 && payload.charting > 0 && changes.items.length === 0 ? (
-          <p className="pointer-events-none absolute left-3 top-3 z-40 flex items-center gap-2 rounded-full border border-[#c9d2dc]/25 bg-[#0e1726]/85 px-3 py-1.5 text-xs text-[#c9d2dc] backdrop-blur-md">
-            <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#e2b06a] motion-reduce:animate-none" />
-            Still charting {payload.charting} {payload.charting === 1 ? 'book' : 'books'}. Lands fill in as they are tagged.
-          </p>
-        ) : null}
       </section>
 
       <aside
@@ -473,6 +450,31 @@ export function MapPage() {
               }}
             />
             <MistCard lands={lands} unreadCount={payload?.unreadCount ?? 0} onOpen={selectLand} />
+            {lands.length > 0 && changes.items.length > 0 ? (
+              <SideCard>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-sm text-[#dfe6ee]">
+                    <Eyebrow>Since your last visit</Eyebrow>
+                    <ul className="mt-2 list-none space-y-0.5 p-0">
+                      {changes.items.map((change) => (
+                        <li key={change}>{change}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button type="button" onClick={changes.dismiss} aria-label="Dismiss map changes" className="-mt-2 min-h-8 px-1 text-[#c9d2dc] hover:text-white">
+                    ×
+                  </button>
+                </div>
+              </SideCard>
+            ) : null}
+            {payload && lands.length > 0 && payload.charting > 0 ? (
+              <p className="flex items-start gap-2 px-5 py-1 text-xs text-[#c9d2dc]">
+                <span aria-hidden="true" className="mt-[5px] h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#e2b06a] motion-reduce:animate-none" />
+                <span>
+                  Still charting {payload.charting} {payload.charting === 1 ? 'book' : 'books'}. Lands fill in as they are tagged.
+                </span>
+              </p>
+            ) : null}
           </>
         )}
       </aside>
