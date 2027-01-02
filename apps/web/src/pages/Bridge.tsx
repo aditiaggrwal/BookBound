@@ -134,7 +134,7 @@ export function BridgePage() {
   }
 
   return (
-    <div className="pt-2">
+    <div>
       <h1 className="font-serif text-4xl">Bridges</h1>
       <p className="mt-3 max-w-2xl text-muted">A bridge starts from a book you loved and leads to one you have not read, with the reason they connect.</p>
 
@@ -203,7 +203,7 @@ function AnchorPicker({
           value={anchors.some((anchor) => anchor.bookId === current) ? current : ''}
           disabled={busy}
           onChange={(event) => event.target.value && onPick(event.target.value)}
-          className="min-h-11 min-w-[18rem] max-w-full rounded-full border border-line bg-raised px-4 text-cream"
+          className="min-h-11 min-w-[18rem] max-w-full rounded-full border border-control bg-raised px-4 text-cream"
         >
           <option value="">Choose a book you loved</option>
           {anchors.map((anchor) => (
@@ -233,7 +233,7 @@ function SourcePicker({ source, busy, onChange }: { source: BridgeSource; busy: 
       {(Object.keys(SOURCE_LABEL) as BridgeSource[]).map((option) => (
         <label
           key={option}
-          className={`inline-flex min-h-10 cursor-pointer items-center rounded-full border px-4 ${source === option ? 'border-amber text-cream' : 'border-line hover:border-amber'} ${busy ? 'opacity-60' : ''}`}
+          className={`inline-flex min-h-10 cursor-pointer items-center rounded-full border px-4 ${source === option ? 'border-amber text-cream' : 'border-control hover:border-amber'} ${busy ? 'opacity-60' : ''}`}
         >
           <input type="radio" name="bridge-source" value={option} checked={source === option} disabled={busy} onChange={() => onChange(option)} className="sr-only" />
           {SOURCE_LABEL[option]}
@@ -284,7 +284,7 @@ function BridgeCard({
 
       <ul className="mt-5 flex flex-wrap gap-2" aria-label="Connections">
         {bridge.connections.map((connection) => (
-          <li key={`${connection.axis}:${connection.targetPhrase}`} className="rounded-full border border-line px-3 py-1 text-xs">
+          <li key={`${connection.axis}:${connection.targetPhrase}`} className="rounded-full border border-control px-3 py-1 text-xs">
             <span className="text-[#93a3b5]">{AXIS_LABEL[connection.axis]} · </span>
             <span className="text-cream">{connection.targetPhrase}</span>
           </li>
@@ -404,7 +404,7 @@ function History({ anchors, currentId, onRemoved }: { anchors: Anchor[]; current
         <h2 className="font-serif text-2xl">Your bridges</h2>
         <label className="flex max-w-full items-center gap-2 text-sm text-muted">
           From
-          <select value={filter} onChange={(event) => setFilter(event.target.value)} className="min-h-10 min-w-0 rounded-full border border-line bg-raised px-3 text-cream">
+          <select value={filter} onChange={(event) => setFilter(event.target.value)} className="min-h-10 min-w-0 rounded-full border border-control bg-raised px-3 text-cream">
             <option value="">Every book</option>
             {anchors.map((anchor) => (
               <option key={anchor.bookId} value={anchor.bookId}>
@@ -428,7 +428,7 @@ function History({ anchors, currentId, onRemoved }: { anchors: Anchor[]; current
                 <span className="text-muted"> → </span>
                 <span className="font-serif text-lg">{row.target.title}</span>
               </span>
-              <span className="text-xs uppercase tracking-[0.14em] text-[#93a3b5]">{row.target.shelf === 'read' ? 'Read' : row.status === 'dismissed' ? dismissedLabel(row.reason) : STATUS_LABEL[row.status]}</span>
+              <span className="text-label uppercase tracking-[0.1em] text-[#93a3b5]">{row.target.shelf === 'read' ? 'Read' : row.status === 'dismissed' ? dismissedLabel(row.reason) : STATUS_LABEL[row.status]}</span>
             </Link>
             {confirmId === row.id ? (
               <span className="flex items-center gap-1 py-2">

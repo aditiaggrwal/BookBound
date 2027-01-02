@@ -3,7 +3,7 @@ import { Card } from '../components/ui'
 
 export function QuestsPage() {
   return (
-    <div className="pt-2">
+    <div>
       <h1 className="font-serif text-4xl">Quests</h1>
       <Card className="mt-6 max-w-2xl">
         <p>Quests are short paths of linked books you choose to follow. Paused and finished paths will live here.</p>

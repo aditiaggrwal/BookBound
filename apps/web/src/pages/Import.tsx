@@ -106,14 +106,14 @@ export function ImportPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-3xl">
       <h1 className="font-serif text-4xl">Upload your Goodreads export</h1>
       <p className="mt-3 max-w-2xl text-muted">
         On Goodreads, open My Books, then Import and export, then Export Library. Drop the CSV here.
       </p>
       <Card className="mt-8">
         <label
-          className="flex cursor-pointer flex-col items-center rounded-2xl border border-dashed border-line px-6 py-12 text-center"
+          className="flex cursor-pointer flex-col items-center rounded-2xl border border-dashed border-control px-6 py-12 text-center"
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
             event.preventDefault()

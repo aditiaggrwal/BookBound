@@ -7,7 +7,7 @@ import { StarRating } from './StarRating'
 export type ReadBook = { bookId: string; title: string; shelf: string | null; rating: number | null; dateRead: string | null }
 export type ReadResult = { bookId: string; shelf: 'read'; rating: number | null; dateRead: string | null }
 
-const field = 'min-h-10 rounded-full border border-line bg-raised px-3 text-sm text-cream'
+const field = 'min-h-10 rounded-full border border-control bg-raised px-3 text-sm text-cream'
 
 /** What a rating changes, so the reader knows it counts. Ratings in between move suggestions only a little. */
 function effect(rating: number | null): string | null {
