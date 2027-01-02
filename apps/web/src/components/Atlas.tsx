@@ -27,6 +27,21 @@ function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): S
     const size = clamp(gap * 1.02 * item.weight, MIN_ISLAND, item.unknown ? 26 : MAX_ISLAND)
     spots.set(item.id, { x: item.x, y: item.y, size })
   }
+  // An island standing below another leaves room for that one's label; both give way
+  // equally, and only a little: a full map matters more than a treetop touching a label.
+  const placed = [...spots.values()]
+  const least = new Map(placed.map((spot) => [spot, Math.max(MIN_ISLAND, spot.size * 0.88)]))
+  for (const upper of placed) {
+    for (const lower of placed) {
+      const drop = center(lower, ratio).y - center(upper, ratio).y
+      if (drop <= 0 || Math.abs(upper.x - lower.x) > (upper.size + lower.size) * 0.36) continue
+      const needed = (upper.size * (LABEL_AT - 0.5) + lower.size * 0.4) * ratio
+      const fit = (drop - LABEL_HEIGHT) / needed
+      if (fit >= 1) continue
+      upper.size = Math.max(least.get(upper)!, upper.size * fit)
+      lower.size = Math.max(least.get(lower)!, lower.size * fit)
+    }
+  }
   return spots
 }
 
@@ -108,30 +123,6 @@ function emphasisFor(
   if (selectedLink) return 'dim'
   if (link.unknown) return 'near'
   return 'hot'
-}
-
-const LIGHT_DELAY: Record<string, string> = {
-  romance: '-0.4s',
-  wonder: '-1.8s',
-  isolation: '-3.1s',
-  longing: '-0.9s',
-  home: '-2.4s',
-  mystery: '-1.2s',
-  dread: '-3.6s',
-  history: '-2s',
-  summer: '-0.6s',
-}
-
-const LIGHT_DURATION: Record<string, string> = {
-  romance: '3.6s',
-  wonder: '4.8s',
-  isolation: '4.1s',
-  longing: '5.2s',
-  home: '3.9s',
-  mystery: '4.4s',
-  dread: '3.4s',
-  history: '5s',
-  summer: '4.6s',
 }
 
 export type AtlasLand = {
@@ -243,7 +234,7 @@ export function Atlas({
   return (
     <div className="h-full w-full">
       <div className="relative h-full w-full overflow-hidden bg-[#0c1424]">
-        <img src="/atlas/sea.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
+        <img src="/atlas/sea.svg" alt="" className="absolute inset-0 h-full w-full object-cover" />
         <div aria-hidden="true" className="sea-depth absolute inset-0" />
         <div ref={frame} onClick={onClear} className="absolute inset-[1.5%]">
         <ul className="absolute inset-0 m-0 list-none p-0">
@@ -262,13 +253,12 @@ export function Atlas({
               onSelect={onSelect}
             />
           ))}
-          {unknown.map((land, index) => {
+          {unknown.map((land) => {
             const shore = drawn.find((link) => link.unknown && link.toId === land.id)
             return (
               <FogLand
                 key={land.id}
                 spot={spots.get(land.id)!}
-                rolling={index % 2 === 1}
                 name={land.name}
                 active={shore ? true : !anySelected}
                 ratio={ratio}
@@ -277,7 +267,6 @@ export function Atlas({
             )
           })}
         </ul>
-        <CloudLayer unknown={unknown} spots={spots} ratio={ratio} />
         <svg className="absolute inset-0 z-30 h-full w-full" style={{ pointerEvents: 'none' }} viewBox="0 0 100 100" preserveAspectRatio="none" role="group" aria-label="Paths between islands">
           {drawn.map((link) => (
             <g key={link.id}>
@@ -395,18 +384,10 @@ export function Atlas({
               <span aria-hidden="true" className="mx-auto block h-2 w-[2px] bg-[#ffd79a]" />
             </button>
           ))}
-        {openWater(spots, ratio).map((spot, index) => (
-          <Ship
-            key={index}
-            src={SHIPS[index % SHIPS.length]!}
-            top={spot.y}
-            left={spot.x}
-            width={index === 0 ? 3.6 : 3}
-            flip={index % 2 === 1}
-            delay={`-${index * 17}s`}
-            duration={`${90 + index * 13}s`}
-          />
-        ))}
+        {openWater(spots, ratio).map((spot, index) => {
+          const thing = AFLOAT[index % AFLOAT.length]!
+          return <Afloat key={index} {...thing} top={spot.y} left={spot.x} ratio={ratio} flip={index % 2 === 1} delay={`-${index * 1.7}s`} />
+        })}
         </div>
         <Rose />
       </div>
@@ -438,9 +419,6 @@ function Island({
   onSelect: (id: string) => void
 }) {
   const place = placeFor(spot, ratio)
-  // The label sits on the lower shore, lifted for islands near the bottom edge so it never runs off the map.
-  const height = place.width * ratio
-  const labelAt = clamp((88 - place.top) / height, 0.42, 0.74)
   return (
     <li className="absolute" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
       <button
@@ -459,21 +437,14 @@ function Island({
               selected ? 'scale-105' : 'group-hover:scale-[1.03]'
             }`}
           >
-            <img src={`/atlas/${biome}.png?v=shore`} alt="" className="h-full w-full object-contain" />
-            <img
-              src={`/atlas/${biome}.png?v=shore`}
-              alt=""
-              aria-hidden="true"
-              className="island-lights absolute inset-0 h-full w-full object-contain"
-              style={{ animationDelay: LIGHT_DELAY[biome] ?? '-1s', animationDuration: LIGHT_DURATION[biome] ?? '4.2s' }}
-            />
+            <img src={`/atlas/${biome}.svg`} alt="" className="h-full w-full object-contain" />
           </span>
         </span>
-        {/* The name sits on the island's shore, centred under it, so it is clear which island it names. */}
+        {/* The name sits just off the island's beach, centred under it, so it is clear which island it names. */}
         <span
           aria-hidden="true"
-          style={{ top: `${labelAt * 100}%` }}
-          className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-[3px] whitespace-nowrap rounded-[10px] border px-2.5 py-1 text-center shadow-[0_4px_16px_rgba(4,8,16,0.45)] backdrop-blur-sm transition duration-200 ${
+          style={{ top: `${LABEL_AT * 100}%` }}
+          className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-[3px] whitespace-nowrap rounded-[14px] border px-3 py-1 text-center shadow-[0_4px_16px_rgba(4,8,16,0.45)] backdrop-blur-sm transition duration-200 ${
             selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/85 shadow-[0_0_18px_rgba(233,196,140,0.3)]' : 'border-[#c9d2dc]/15 bg-[#0e1726]/60 group-hover:border-[#c9d2dc]/40 group-hover:bg-[#0e1726]/75'
           }`}
         >
@@ -496,14 +467,12 @@ function Island({
 
 function FogLand({
   spot,
-  rolling,
   name,
   active,
   ratio,
   onSelect,
 }: {
   spot: Spot
-  rolling: boolean
   name: string
   active: boolean
   ratio: number
@@ -523,53 +492,65 @@ function FogLand({
       >
         <span className="relative block">
           <img
-            src="/atlas/fog.png?v=shore"
+            src="/atlas/fog.svg"
             alt=""
-            className={`aspect-square w-full object-contain brightness-[0.62] saturate-[0.6] transition ${active ? '' : 'opacity-80'} group-hover:brightness-75`}
+            className={`aspect-square w-full object-contain transition duration-200 ${active ? '' : 'opacity-70'} group-hover:scale-[1.03] group-hover:brightness-110`}
           />
-          <span className={`fog-roll ${rolling ? 'fog-roll-south' : ''}`} aria-hidden="true" />
-          <span className="unknown-cloud" aria-hidden="true" />
         </span>
-        <span aria-hidden="true" className="unknown-label absolute inset-x-0 top-[22%] flex flex-col items-center text-center font-serif text-[#c9d2dc]">
-          <span className="text-[2.6rem] leading-none text-[#b5bfcc]/90">?</span>
-          <span className="mt-3 hidden whitespace-nowrap text-[14px] sm:block xl:text-[15px]">The Unknown</span>
-          <span className="mt-1 hidden text-[13px] tracking-[0.2em] sm:block">???</span>
+        <span aria-hidden="true" className="unknown-label absolute inset-x-0 top-[40%] flex flex-col items-center text-center font-serif text-[#f4f7fb]">
+          <span className="text-[2.1rem] leading-none text-[#ffe3a3]">?</span>
+          <span className="mt-1 hidden whitespace-nowrap text-[14px] sm:block xl:text-[15px]">The Unknown</span>
         </span>
       </button>
     </li>
   )
 }
 
-function Ship({
+// Something small in open water, centred on its spot. Boats, the buoy and the whale bob; an islet stays put.
+function Afloat({
   src,
   top,
   left,
   width,
+  still,
+  ratio,
   delay,
-  duration,
-  flip = false,
+  flip,
 }: {
   src: string
   top: number
   left: number
   width: number
+  still: boolean
+  ratio: number
   delay: string
-  duration: string
-  flip?: boolean
+  flip: boolean
 }) {
   return (
-    <span className={`pointer-events-none absolute z-[11] ${flip ? '-scale-x-100' : ''}`} style={{ top: `${top}%`, left: `${left}%`, width: `${width}%` }}>
-      <img src={src} alt="" aria-hidden="true" className="ship-float w-full" style={{ animationDelay: delay, animationDuration: duration }} />
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute z-[11] ${flip ? '-scale-x-100' : ''}`}
+      style={{ top: `${top - (width * ratio) / 2}%`, left: `${left - width / 2}%`, width: `${width}%` }}
+    >
+      <img src={src} alt="" className={`w-full ${still ? '' : 'afloat'}`} style={{ animationDelay: delay }} />
     </span>
   )
 }
 
-// Islands may run a little off the edge of the map, as the mockup's do, but never more than a sliver.
+// How far down its picture an island's label starts: in the shallows, just below the beach.
+const LABEL_AT = 0.79
+// The lowest a label may start, in percent of the map's height, so it stays whole.
+const LABEL_FLOOR = 92
+// Room a label takes, in percent of the map's height.
+const LABEL_HEIGHT = 7
+
+// Islands may run a little off the top and sides of the map, but never more than a sliver; at the bottom they leave
+// room for their label.
 function placeFor(anchor: Spot, ratio: number) {
   const width = anchor.size
   const height = width * ratio
   return {
-    top: clamp(anchor.y - height / 2, -height * 0.08, 100 - height * 0.9),
+    top: clamp(anchor.y - height / 2, -height * 0.08, LABEL_FLOOR - height * LABEL_AT),
     left: clamp(anchor.x - width / 2, -width * 0.08, 100 - width * 0.92),
     width,
   }
@@ -705,93 +686,37 @@ function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number): RouteGeo
   return { d: `M ${start.x} ${start.y} Q ${cx} ${cy} ${end.x} ${end.y}`, start, end }
 }
 
-const SHIPS = ['/atlas/ship-b.png', '/atlas/ship-c.png', '/atlas/ship-a.png']
+// In the order they are placed: the roomiest water comes first. Widths are in percent of the map's width.
+const AFLOAT = [
+  { src: '/atlas/boat-cream.svg', width: 5.5, still: false },
+  { src: '/atlas/whale.svg', width: 6.5, still: false },
+  { src: '/atlas/islet.svg', width: 6.5, still: true },
+  { src: '/atlas/boat-coral.svg', width: 4.6, still: false },
+  { src: '/atlas/buoy.svg', width: 3.4, still: false },
+  { src: '/atlas/islet.svg', width: 5, still: true },
+]
 
-// Up to three spots of open sea, as far from every island as the map allows, for the ships.
+// Spots of open sea, each as far from every island, the compass and one another as the map allows.
 function openWater(spots: Spots, ratio: number): Array<{ x: number; y: number }> {
   const centres = [...spots.values()].map((spot) => {
     const place = placeFor(spot, ratio)
     return { x: place.left + place.width / 2, y: place.top + (place.width * ratio) / 2, r: place.width / 2 }
   })
   const chosen: Array<{ x: number; y: number }> = []
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < AFLOAT.length; round += 1) {
     let best: { x: number; y: number; score: number } | null = null
-    for (let x = 12; x <= 86; x += 4) {
-      for (let y = 14; y <= 82; y += 4) {
+    for (let x = 6; x <= 94; x += 2) {
+      for (let y = 8; y <= 92; y += 2) {
         const clearance = Math.min(
+          Math.hypot(ROSE.x - x, (ROSE.y - y) / ratio) - ROSE.r,
           ...centres.map((centre) => Math.hypot(centre.x - x, (centre.y - y) / ratio) - centre.r),
-          ...chosen.map((ship) => Math.hypot(ship.x - x, (ship.y - y) / ratio) - 14),
+          ...chosen.map((ship) => Math.hypot(ship.x - x, (ship.y - y) / ratio) - 15),
         )
         if (!best || clearance > best.score) best = { x, y, score: clearance }
       }
     }
-    if (!best || best.score < 1.5) break
+    if (!best || best.score < 3) break
     chosen.push({ x: best.x, y: best.y })
   }
   return chosen
-}
-
-type Puff = { cx: number; cy: number; rx: number; ry: number; opacity: number }
-
-function seeded(seed: number) {
-  let state = seed >>> 0 || 1
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0
-    return state / 4294967296
-  }
-}
-
-// A bank of cloud: overlapping soft puffs, flattened, denser at the middle.
-function bank(cx: number, cy: number, radius: number, seed: number, density = 1): Puff[] {
-  const next = seeded(seed)
-  return Array.from({ length: 14 }, (_, index) => {
-    const angle = next() * Math.PI * 2
-    const reach = index === 0 ? 0 : radius * (0.25 + next() * 0.55)
-    const rx = radius * (0.3 + next() * 0.28)
-    return {
-      cx: cx + Math.cos(angle) * reach,
-      cy: cy + Math.sin(angle) * reach * 0.55,
-      rx,
-      ry: rx * (0.45 + next() * 0.2),
-      opacity: (0.5 + next() * 0.35) * density,
-    }
-  })
-}
-
-function CloudLayer({ unknown, spots, ratio }: { unknown: AtlasUnknown[]; spots: Spots; ratio: number }) {
-  const width = 100 * ratio
-  const toView = (x: number, y: number) => ({ x: x * ratio, y })
-  // Fog gathers only over the Unknown: lands you have charted sit in clear water.
-  const puffs: Puff[] = []
-  unknown.forEach((land, index) => {
-    const place = placeFor(spots.get(land.id)!, ratio)
-    const height = place.width * ratio
-    const at = toView(place.left + place.width / 2, place.top + height * 0.7)
-    puffs.push(...bank(at.x, at.y, place.width * ratio * 0.75, 503 + index * 61, 0.9))
-  })
-  return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[12]">
-      <svg className="cloud-drift absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 ${width} 100`} preserveAspectRatio="none">
-        <defs>
-          {/* Lit from above: a pale crown fading to a blue-grey underside. */}
-          <radialGradient id="cloud-fill" cx="50%" cy="55%" r="55%" fx="48%" fy="28%">
-            <stop offset="0%" stopColor="#d9e0ea" stopOpacity="0.9" />
-            <stop offset="45%" stopColor="#9eabbf" stopOpacity="0.62" />
-            <stop offset="80%" stopColor="#56637c" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#3a465c" stopOpacity="0" />
-          </radialGradient>
-          <filter id="cloud-edge" x="-40%" y="-40%" width="180%" height="180%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="5" seed="11" result="noise" />
-            <feDisplacementMap in="SourceGraphic" in2="noise" scale="11" xChannelSelector="R" yChannelSelector="G" result="billow" />
-            <feGaussianBlur in="billow" stdDeviation="0.7" />
-          </filter>
-        </defs>
-        <g filter="url(#cloud-edge)">
-          {puffs.map((puff, index) => (
-            <ellipse key={index} cx={puff.cx} cy={puff.cy} rx={puff.rx} ry={puff.ry} fill="url(#cloud-fill)" opacity={puff.opacity} />
-          ))}
-        </g>
-      </svg>
-    </div>
-  )
 }
