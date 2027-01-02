@@ -39,6 +39,10 @@ export type BookCandidate = {
   description: string | null
   language: string | null
   source: 'open-library' | 'google-books' | 'local' | 'seed'
+  // From Open Library searches: how many readers have it on a shelf there, and how they rated it.
+  readers?: number
+  ratingAverage?: number | null
+  ratingCount?: number
 }
 
 export type TagPhrase = {

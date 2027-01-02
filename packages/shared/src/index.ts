@@ -37,6 +37,7 @@ export {
   countWords,
   DEFAULT_SURPRISE,
   MAX_EXPLANATION_WORDS,
+  MAX_REPEATS,
   MIN_BOOKS_TO_COMPARE,
   phraseOverlap,
   pickBridge,
@@ -92,6 +93,9 @@ export type { AtlasPlan, Biome, Border, Cluster, LandBook, LandTag, PlannedLand,
 export { datesProblem, EXPORT_COLUMNS, isDay, isRating, isShelf, libraryCsv, parseLibraryPatch, SHELF_LABEL } from './library'
 export type { ExportBook, LibraryPatch, PatchResult } from './library'
 export {
+  chooseStock,
+  lovedSubjects,
+  readerStanding,
   BRIDGE_SOURCES,
   DEFAULT_BRIDGE_SOURCE,
   discoveryQueries,
@@ -100,4 +104,4 @@ export {
   rankDiscoveries,
   specificSubjects,
 } from './discover'
-export type { BridgeSource, DiscoveryHit, DiscoveryQuery, OwnedBook, ScoredDiscovery } from './discover'
+export type { BridgeSource, DiscoveryHit, DiscoveryQuery, OwnedBook, RatedShelf, ScoredDiscovery } from './discover'

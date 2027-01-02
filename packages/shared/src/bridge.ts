@@ -80,6 +80,8 @@ export type RankedCandidate = {
   looser: boolean
   // Close to books the reader rated low, with nothing they liked as near.
   avoid: boolean
+  // Already suggested from several other books.
+  worn: boolean
 }
 
 export type BridgeEnd = {
@@ -310,18 +312,23 @@ export function scoreCandidate(
   const fallback = ranked.find((pair) => pair.axis === axis) ?? ranked[0]
   const connections = shared.length > 0 ? shared : fallback ? [fallback] : []
   if (connections.length === 0) return null
-  return { book: target, axis: connections[0]?.shared ? connections[0].axis : axis, score, axisScores, connections, looser, avoid: false }
+  return { book: target, axis: connections[0]?.shared ? connections[0].axis : axis, score, axisScores, connections, looser, avoid: false, worn: false }
 }
 
-// 0 for a solid match, 1 for a looser link, 2 for a book like ones the reader disliked. Lower is offered first.
-export function candidateTier(candidate: Pick<RankedCandidate, 'looser' | 'avoid'>): number {
-  return candidate.avoid ? 2 : candidate.looser ? 1 : 0
+// How much each earlier suggestion of the same book, from a different starting book, takes off its score.
+export const REPEAT_PENALTY = 0.06
+// After this many, it gives way to any solid match that has been suggested less, and new books are looked for.
+export const MAX_REPEATS = 3
+
+// 0 for a solid match, 1 for a looser link or a book suggested often already, 2 for a book like ones the reader disliked. Lower is offered first.
+export function candidateTier(candidate: Pick<RankedCandidate, 'looser' | 'avoid' | 'worn'>): number {
+  return candidate.avoid ? 2 : candidate.looser || candidate.worn ? 1 : 0
 }
 
 export function rankCandidates(
   anchor: BridgeBook,
   candidates: BridgeBook[],
-  options: Measures & { surprise?: number; exclude?: Iterable<string>; aversion?: Aversion; appeal?: Appeal } = {},
+  options: Measures & { surprise?: number; exclude?: Iterable<string>; aversion?: Aversion; appeal?: Appeal; suggested?: Map<string, number> } = {},
 ): RankedCandidate[] {
   const excluded = new Set(options.exclude ?? [])
   return candidates
@@ -332,7 +339,9 @@ export function rankCandidates(
       const aversion = options.aversion?.(candidate.book) ?? 0
       if (aversion >= NEVER_AT) return []
       const appeal = options.appeal?.(candidate.book) ?? 0
-      return { ...candidate, score: candidate.score - AVERSION_PENALTY * aversion + APPEAL_WEIGHT * appeal, avoid: aversion >= AVOID_AT }
+      const repeats = options.suggested?.get(candidate.book.id) ?? 0
+      const score = candidate.score - AVERSION_PENALTY * aversion + APPEAL_WEIGHT * appeal - REPEAT_PENALTY * repeats
+      return { ...candidate, score, avoid: aversion >= AVOID_AT, worn: repeats >= MAX_REPEATS }
     })
     .sort((a, b) => candidateTier(a) - candidateTier(b) || b.score - a.score || a.book.title.localeCompare(b.book.title))
 }
