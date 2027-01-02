@@ -276,6 +276,11 @@ function ShelfControls({ book, onChange, onRemove }: { book: LibraryBook; onChan
           <StarRating value={book.rating} label={`Your rating for ${book.title}`} onChange={(rating) => onChange({ rating })} />
         ) : null}
       </div>
+      {book.shelf === 'to-read' || book.shelf === 'reading' ? (
+        <Button tone="quiet" onClick={() => move('read')}>
+          I've read it
+        </Button>
+      ) : null}
       {started || finished ? (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           {started ? (

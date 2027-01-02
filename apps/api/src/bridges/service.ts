@@ -424,7 +424,7 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
   const [bookRows, shelfRows] = await Promise.all([
     db.select({ id: books.id, title: books.title, authors: books.authors, coverUrl: books.coverUrl }).from(books).where(inArray(books.id, ids)),
     db
-      .select({ bookId: userBooks.bookId, rating: userBooks.rating, shelf: userBooks.shelf })
+      .select({ bookId: userBooks.bookId, rating: userBooks.rating, shelf: userBooks.shelf, dateRead: userBooks.dateRead })
       .from(userBooks)
       .where(and(eq(userBooks.userId, userId), inArray(userBooks.bookId, ids))),
   ])
@@ -472,6 +472,8 @@ async function toViews(db: Database, userId: string, rows: BridgeRow[]): Promise
           ...landFor(target.id, row.targetLand),
           rating: shelf.get(target.id)?.rating ?? null,
           onShelf: shelf.get(target.id)?.shelf === 'to-read',
+          shelf: shelf.get(target.id)?.shelf ?? null,
+          dateRead: shelf.get(target.id)?.dateRead ?? null,
         },
       },
     ]

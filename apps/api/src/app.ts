@@ -14,7 +14,7 @@ import {
 import type { ReviewAction } from './import/match'
 import { getUser } from './session'
 import { changePassword, readAccount, signIn, signOut, signUp } from './account/service'
-import { addLibraryBook, exportLibrary, removeLibraryBook, updateLibraryBook } from './library/service'
+import { addLibraryBook, exportLibrary, markBookRead, removeLibraryBook, updateLibraryBook } from './library/service'
 import { isBridgeSource, isDismissReason, libraryCsv } from '@bookbound/shared'
 import { bookDetail } from './books/service'
 import { readMap } from './atlas/service'
@@ -120,6 +120,11 @@ export function createApp(state: { db: Database | null }) {
   app.get('/api/books/:id', async (c) => {
     const user = await getUser(c, db())
     return c.json({ book: await bookDetail(db(), user.id, c.req.param('id')) })
+  })
+
+  app.put('/api/books/:id/read', async (c) => {
+    const user = await getUser(c, db())
+    return c.json(await markBookRead(db(), user.id, c.req.param('id'), await c.req.json().catch(() => null)))
   })
 
   app.get('/api/library/summary', async (c) => {
