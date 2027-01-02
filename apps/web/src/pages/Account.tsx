@@ -5,7 +5,7 @@ import { api, ApiError } from '../lib/api'
 
 export type Account = { signedIn: boolean; email: string | null; books: number }
 
-const input = 'min-h-11 w-full rounded-full border border-line bg-raised px-4 text-cream'
+const input = 'min-h-11 w-full rounded-full border border-control bg-raised px-4 text-cream'
 
 function message(caught: unknown, fallback: string) {
   return caught instanceof ApiError ? caught.message : fallback
@@ -27,7 +27,7 @@ export function ProfilePage({ mode = 'profile' }: { mode?: 'profile' | 'signin' 
   }, [])
 
   return (
-    <div className="pt-2">
+    <div>
       <h1 className="font-serif text-4xl">{mode === 'signin' ? 'Sign in' : 'Profile'}</h1>
       {error ? (
         <div className="mt-6 max-w-2xl">
@@ -202,7 +202,7 @@ function PasswordForm({ onDone }: { onDone: (account: Account) => void }) {
 
 function Download({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a href={href} download className="inline-flex min-h-11 items-center rounded-full border border-line px-5 text-sm text-cream no-underline hover:border-amber">
+    <a href={href} download className="inline-flex min-h-11 items-center rounded-full border border-control px-5 text-sm text-cream no-underline hover:border-amber">
       {children}
     </a>
   )

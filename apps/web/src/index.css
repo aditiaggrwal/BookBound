@@ -15,12 +15,15 @@
   --text-xl: 1.375rem;
   --color-ink: #0c1424;
   --color-raised: #121b2e;
-  --color-card: #17233a;
+  /* The same panels, outlines and grays as the map's side column. line outlines panels; control outlines
+     buttons, fields and tags, which need to stand out a little more. */
+  --color-card: #0e1726e6;
   --color-cream: #eef3f7;
-  --color-muted: #9aabbc;
+  --color-muted: #c9d2dc;
   --color-amber: #e2a85a;
   --color-amber-deep: #c48b3c;
-  --color-line: #e2a85a59;
+  --color-line: #c9d2dc33;
+  --color-control: #c9d2dc59;
 }
 
 html {
@@ -36,12 +39,6 @@ body {
     radial-gradient(900px 420px at 8% -10%, rgba(226, 168, 90, 0.18), transparent 60%),
     radial-gradient(700px 380px at 100% 0%, rgba(140, 168, 204, 0.12), transparent 55%),
     var(--color-ink);
-}
-
-button,
-input,
-select {
-  font: inherit;
 }
 
 :focus-visible {

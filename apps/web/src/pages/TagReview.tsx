@@ -121,7 +121,7 @@ export function TagReviewPage() {
               <Card>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="font-serif text-2xl">{book.title}</h2>
+                    <h2 className="font-serif text-xl leading-tight text-white">{book.title}</h2>
                     <p className="text-sm text-muted">{book.author}</p>
                   </div>
                   <p className="text-sm text-amber">{statusLabel(book)}</p>
@@ -134,7 +134,7 @@ export function TagReviewPage() {
                     if (tags.length === 0) return null
                     return (
                       <div key={axis}>
-                        <h3 className="text-xs uppercase tracking-wide text-amber">{axis}</h3>
+                        <h3 className="text-label font-medium uppercase tracking-[0.1em] text-[#e2b06a]">{axis}</h3>
                         <ul className="mt-2 space-y-2">
                           {tags.map((tag) => (
                             <li key={`${axis}-${tag.phrase}`} className="text-sm">
