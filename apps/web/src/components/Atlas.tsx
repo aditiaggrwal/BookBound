@@ -24,7 +24,7 @@ function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): S
       60,
       ...all.filter((other) => other.id !== item.id).map((other) => Math.hypot(other.x - item.x, (other.y - item.y) / ratio)),
     )
-    const size = clamp(gap * 1.02 * item.weight, MIN_ISLAND, item.unknown ? 26 : MAX_ISLAND)
+    const size = clamp(gap * 1.1 * item.weight, MIN_ISLAND, item.unknown ? 26 : MAX_ISLAND)
     spots.set(item.id, { x: item.x, y: item.y, size })
   }
   return spots
@@ -36,6 +36,9 @@ const ROSE = { x: 95, y: 91, r: 8 }
 // so this keeps one island's name off its neighbour.
 const LAND_GAP = 23
 const UNKNOWN_GAP = 24
+// Nearer than this down the map, in percent of its height, two lands must also sit this far apart across it.
+const STACK_DROP = 30
+const STACK_ASIDE = 16
 
 type Placed = { id: string; x: number; y: number; unknown: boolean }
 
@@ -46,6 +49,16 @@ function settle(items: Placed[], ratio: number) {
   const gap = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, (a.y - b.y) / ratio)
   const lands = items.filter((item) => !item.unknown)
   const fog = items.filter((item) => item.unknown)
+  // A land close beneath another steps aside, so the label above doesn't cover its landmark.
+  for (const upper of lands) {
+    for (const lower of lands) {
+      const drop = lower.y - upper.y
+      const aside = lower.x - upper.x
+      if (drop <= 0 || drop >= STACK_DROP || Math.abs(aside) >= STACK_ASIDE) continue
+      const toward = aside !== 0 ? Math.sign(aside) : lower.x < 50 ? 1 : -1
+      lower.x = upper.x + toward * STACK_ASIDE
+    }
+  }
   const placed: Array<{ x: number; y: number }> = lands.map((land) => ({ x: land.x, y: land.y }))
   for (const item of fog) {
     // The nearest spot with room for it; failing that, the roomiest.
@@ -438,9 +451,6 @@ function Island({
   onSelect: (id: string) => void
 }) {
   const place = placeFor(spot, ratio)
-  // The label sits on the lower shore, lifted for islands near the bottom edge so it never runs off the map.
-  const height = place.width * ratio
-  const labelAt = clamp((88 - place.top) / height, 0.42, 0.74)
   return (
     <li className="absolute" style={{ top: `${place.top}%`, left: `${place.left}%`, width: `${place.width}%` }}>
       <button
@@ -459,9 +469,9 @@ function Island({
               selected ? 'scale-105' : 'group-hover:scale-[1.03]'
             }`}
           >
-            <img src={`/atlas/${biome}.png?v=shore`} alt="" className="h-full w-full object-contain" />
+            <img src={`/atlas/${biome}.webp`} alt="" className="h-full w-full object-contain" />
             <img
-              src={`/atlas/${biome}.png?v=shore`}
+              src={`/atlas/${biome}.webp`}
               alt=""
               aria-hidden="true"
               className="island-lights absolute inset-0 h-full w-full object-contain"
@@ -469,10 +479,10 @@ function Island({
             />
           </span>
         </span>
-        {/* The name sits on the island's shore, centred under it, so it is clear which island it names. */}
+        {/* The name sits in the water just off the island's shore, centred under it, so it is clear which island it names. */}
         <span
           aria-hidden="true"
-          style={{ top: `${labelAt * 100}%` }}
+          style={{ top: `${LABEL_AT * 100}%` }}
           className={`absolute left-1/2 z-[14] -translate-x-1/2 ${selected ? 'flex' : 'hidden sm:flex'} flex-col items-center gap-[3px] whitespace-nowrap rounded-[10px] border px-2.5 py-1 text-center shadow-[0_4px_16px_rgba(4,8,16,0.45)] backdrop-blur-sm transition duration-200 ${
             selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/85 shadow-[0_0_18px_rgba(233,196,140,0.3)]' : 'border-[#c9d2dc]/15 bg-[#0e1726]/60 group-hover:border-[#c9d2dc]/40 group-hover:bg-[#0e1726]/75'
           }`}
@@ -523,7 +533,7 @@ function FogLand({
       >
         <span className="relative block">
           <img
-            src="/atlas/fog.png?v=shore"
+            src="/atlas/fog.webp"
             alt=""
             className={`aspect-square w-full object-contain brightness-[0.62] saturate-[0.6] transition ${active ? '' : 'opacity-80'} group-hover:brightness-75`}
           />
@@ -564,12 +574,18 @@ function Ship({
   )
 }
 
-// Islands may run a little off the edge of the map, as the mockup's do, but never more than a sliver.
+// How far down its picture an island's label starts. Every picture has its front shore at 80%.
+const LABEL_AT = 0.83
+// The lowest a label may start, in percent of the map's height, so it stays whole.
+const LABEL_FLOOR = 92
+
+// Islands may run a little off the top and sides of the map, but never more than a sliver; at the bottom they leave
+// room for their label.
 function placeFor(anchor: Spot, ratio: number) {
   const width = anchor.size
   const height = width * ratio
   return {
-    top: clamp(anchor.y - height / 2, -height * 0.08, 100 - height * 0.9),
+    top: clamp(anchor.y - height / 2, -height * 0.08, LABEL_FLOOR - height * LABEL_AT),
     left: clamp(anchor.x - width / 2, -width * 0.08, 100 - width * 0.92),
     width,
   }
