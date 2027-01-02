@@ -41,6 +41,17 @@ body {
     var(--color-ink);
 }
 
+/* The browser draws a dropdown's own arrow against the edge, whatever its padding, so each gets this one, set in
+   from the rounded end. Outside a layer, so it wins over the padding classes on a select. */
+select {
+  appearance: none;
+  padding-right: 2.5rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c9d2dc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 1rem center;
+  background-size: 1rem;
+}
+
 :focus-visible {
   outline: 2px solid var(--color-amber);
   outline-offset: 3px;
