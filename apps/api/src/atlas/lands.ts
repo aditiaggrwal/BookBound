@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { atlases, bookEmbeddings, bookTags, landBooks, lands, userBooks } from '@bookbound/db'
 import type { Database } from '@bookbound/db'
-import { buildAtlas, isPlaceholderName, isPlaceholderPhrase, landByWords, landWordProfiles, moodVector, updateAtlas, type Biome, type LandBook, type StoredLand } from '@bookbound/shared'
+import { buildAtlas, isPlaceholderName, isPlaceholderPhrase, landByWords, landWordProfiles, moodVector, UNKNOWN_NAME, updateAtlas, type Biome, type LandBook, type StoredLand } from '@bookbound/shared'
 
 export type SyncedLand = StoredLand & { readCount: number; unreadCount: number }
 
@@ -122,9 +122,10 @@ function withCounts(stored: StoredLand[], library: Library): SyncedLand[] {
   }))
 }
 
-// A land still carrying an old placeholder name ("Land 9") is renamed even when the library has not changed.
-function needsName(stored: StoredLand[]): boolean {
-  return stored.some((land) => land.kind === 'land' && !land.nameOverridden && isPlaceholderName(land.name))
+// Maps saved by an older version are brought up to date even when the library has not changed: a land still
+// carrying a placeholder name ("Land 9") is renamed, and several Unknown groups become the one Unknown.
+function outdated(stored: StoredLand[]): boolean {
+  return stored.some((land) => (land.kind === 'unknown' ? land.name !== UNKNOWN_NAME : !land.nameOverridden && isPlaceholderName(land.name)))
 }
 
 // Brings the reader's stored lands up to date with their library and returns them.
@@ -135,13 +136,13 @@ export async function syncLands(db: Database, userId: string): Promise<Atlas> {
   const [current] = await db.select().from(atlases).where(eq(atlases.userId, userId))
   if (current?.signature === signature) {
     const stored = await loadStored(db, userId)
-    if (!needsName(stored)) return { lands: withCounts(stored, library), changes: current.changes, charting: library.charting, books: library.books }
+    if (!outdated(stored)) return { lands: withCounts(stored, library), changes: current.changes, charting: library.charting, books: library.books }
   }
   return db.transaction(async (tx) => {
     // One sync per reader at a time; a second caller waits, then finds the work done.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`atlas:${userId}`}))`)
     const [again] = await tx.select().from(atlases).where(eq(atlases.userId, userId))
-    if (again?.signature === signature && !needsName(await loadStored(tx, userId))) {
+    if (again?.signature === signature && !outdated(await loadStored(tx, userId))) {
       return { lands: withCounts(await loadStored(tx, userId), library), changes: again.changes, charting: library.charting, books: library.books }
     }
     const stored = await loadStored(tx, userId)

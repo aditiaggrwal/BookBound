@@ -6,7 +6,8 @@ import { isPlaceholderPhrase } from './map'
 export const MIN_LANDS = 5
 export const MAX_LANDS = 9
 export const MIN_LAND_BOOKS = 3
-export const MAX_UNKNOWN = 4
+// The one foggy island that holds every to-read book no land has room for.
+export const UNKNOWN_NAME = 'The Unknown'
 // A land is renamed (unless the reader named it) once this share of its books has changed since it was named.
 export const RENAME_DRIFT = 0.4
 
@@ -499,33 +500,11 @@ export function joinThreshold(groups: Array<{ centroid: number[]; vectors: numbe
   return sims[Math.floor(sims.length * 0.2)]!
 }
 
-function unknownFromPool(pool: LandBook[], lands: Array<{ centroid: number[] }>): Array<{ books: LandBook[]; centroid: number[]; nearLand: number }> {
-  const unread = pool.filter((book) => !book.read)
-  if (unread.length < MIN_LAND_BOOKS || lands.length === 0) return []
-  const clusters = clusterBooks(unread)
-  const byId = new Map(unread.map((book) => [book.id, book]))
-  return clusters
-    .filter((cluster) => cluster.bookIds.length >= MIN_LAND_BOOKS)
-    .slice(0, MAX_UNKNOWN)
-    .map((cluster) => {
-      let nearLand = 0
-      let bestSim = -Infinity
-      lands.forEach((land, index) => {
-        const sim = dot(cluster.centroid, land.centroid)
-        if (sim > bestSim) {
-          bestSim = sim
-          nearLand = index
-        }
-      })
-      return { books: cluster.bookIds.map((id) => byId.get(id)!), centroid: cluster.centroid, nearLand }
-    })
-}
-
 // First visit (or a fresh map): cluster everything, name it, lay it out.
 export function buildAtlas(books: LandBook[]): AtlasPlan {
   const byId = new Map(books.map((book) => [book.id, book]))
   const clusters = clusterBooks(books)
-  // A land needs at least one book the reader has read; all-unread clusters become Unknown territory.
+  // A land needs at least one book the reader has read; all-unread clusters go to the Unknown.
   const lit = clusters.filter((cluster) => cluster.bookIds.length >= MIN_LAND_BOOKS && readCount(cluster.bookIds, byId) > 0)
   const litIds = new Set(lit.flatMap((cluster) => cluster.bookIds))
   const pool = books.filter((book) => !litIds.has(book.id))
@@ -549,38 +528,37 @@ export function buildAtlas(books: LandBook[]): AtlasPlan {
     centroid: cluster.centroid,
     nearLand: null,
   }))
-  lands.push(...unknownLands(pool, lands, books))
+  lands.push(...unknownLands(pool, lands))
   const count = lands.filter((land) => land.kind === 'land').length
   return { lands, changes: count > 0 ? [`Your map has ${count} ${count === 1 ? 'land' : 'lands'}.`] : [] }
 }
 
-function unknownLands(pool: LandBook[], lands: PlannedLand[], all: LandBook[]): PlannedLand[] {
+// Every loose to-read book goes to a single Unknown, beside the land the group is most like. It is one island
+// however mixed the books are, so the map stays calm and no book is left off it.
+function unknownLands(pool: LandBook[], lands: PlannedLand[]): PlannedLand[] {
   const lit = lands.filter((land) => land.kind === 'land')
-  const found = unknownFromPool(pool, lit)
-  if (found.length === 0) return []
-  const names = nameGroups(
-    found.map((group) => group.books),
-    all,
-    lit.map((land) => ({ name: land.name, biome: land.biome })),
-  )
-  const slots = placeUnknown(
-    found.map((group) => ({ x: lit[group.nearLand]!.x, y: lit[group.nearLand]!.y })),
-    lit.map((land) => ({ x: land.x, y: land.y })),
-  )
-  return found.map((group, index) => ({
-    id: null,
-    kind: 'unknown' as const,
-    name: names[index]!.name,
-    biome: names[index]!.biome,
-    x: slots[index]!.x,
-    y: slots[index]!.y,
-    nameOverridden: false,
-    positionOverridden: false,
-    bookIds: group.books.map((book) => book.id),
-    namedBookIds: group.books.map((book) => book.id),
-    centroid: group.centroid,
-    nearLand: lands.indexOf(lit[group.nearLand]!),
-  }))
+  const unread = pool.filter((book) => !book.read)
+  if (unread.length < MIN_LAND_BOOKS || lit.length === 0) return []
+  const centroid = centroidOf(unread.map((book) => normalize(book.vector)))
+  const near = lit.reduce((best, land) => (dot(centroid, land.centroid) > dot(centroid, best.centroid) ? land : best))
+  const slot = placeUnknown([{ x: near.x, y: near.y }], lit.map((land) => ({ x: land.x, y: land.y })))[0]!
+  const bookIds = unread.map((book) => book.id)
+  return [
+    {
+      id: null,
+      kind: 'unknown',
+      name: UNKNOWN_NAME,
+      biome: near.biome,
+      x: slot.x,
+      y: slot.y,
+      nameOverridden: false,
+      positionOverridden: false,
+      bookIds,
+      namedBookIds: bookIds,
+      centroid,
+      nearLand: lands.indexOf(near),
+    },
+  ]
 }
 
 // Later visits: lands keep their name, picture and place. New books join the nearest land; a new land rises only
@@ -684,7 +662,7 @@ export function updateAtlas(stored: StoredLand[], books: LandBook[]): AtlasPlan 
 
   const live = lands.filter((land) => land.bookIds.length > 0)
   for (const land of lands) if (land.bookIds.length === 0 && land.id) changes.push(`${land.name} has no books left and sank.`)
-  live.push(...unknownLands(pool, live, books))
+  live.push(...unknownLands(pool, live))
   return { lands: live, changes }
 }
 

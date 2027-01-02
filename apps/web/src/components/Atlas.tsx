@@ -193,6 +193,7 @@ export type AtlasLand = {
 export type AtlasUnknown = {
   id: string
   name: string
+  count: number
   x: number
   y: number
 }
@@ -270,7 +271,9 @@ export function Atlas({
     ...lands.map((land) => labelBox(land.name, spots.get(land.id)!, stage)),
     ...unknown.map((land) => unknownBox(spots.get(land.id)!, stage)),
   ]
+  // The Unknown holds books of every kind, so no line ties it to one land.
   const drawn = links
+    .filter((link) => !link.unknown)
     .map((link) => {
       const d = pathBetween(spots, link.fromId, link.toId, ratio)
       if (!d) return null
@@ -312,14 +315,15 @@ export function Atlas({
             />
           ))}
           {unknown.map((land, index) => {
-            const shore = drawn.find((link) => link.unknown && link.toId === land.id)
+            const open = selectedLink?.unknown === true && selectedLink.toId === land.id
             return (
               <FogLand
                 key={land.id}
                 spot={spots.get(land.id)!}
                 rolling={index % 2 === 1}
                 name={land.name}
-                active={shore ? true : !anySelected}
+                count={land.count}
+                active={open || !anySelected}
                 ratio={ratio}
                 onSelect={() => onSelectUnknown(land.id)}
               />
@@ -546,6 +550,7 @@ function FogLand({
   spot,
   rolling,
   name,
+  count,
   active,
   ratio,
   onSelect,
@@ -553,6 +558,7 @@ function FogLand({
   spot: Spot
   rolling: boolean
   name: string
+  count: number
   active: boolean
   ratio: number
   onSelect: () => void
@@ -566,7 +572,7 @@ function FogLand({
           event.stopPropagation()
           onSelect()
         }}
-        aria-label={`The Unknown, toward ${name}`}
+        aria-label={`${name}, ${count === 1 ? '1 book' : `${count} books`} without a land`}
         className="group relative block w-full"
       >
         <span className="relative block">

@@ -101,6 +101,19 @@ describe('buildAtlas', () => {
     expect(unknown[0]?.bookIds.every((id) => id.startsWith('mist'))).toBe(true)
     expect(plan.lands.filter((land) => land.kind === 'land').every((land) => land.bookIds.every((id) => !id.startsWith('mist')))).toBe(true)
   })
+
+  it('keeps every loose to-read book on one Unknown, however mixed they are', () => {
+    const first = stored(buildAtlas(library).lands)
+    const loose = [
+      ...group('mist', 26, 5, ['nautical'], { read: false }),
+      ...group('ash', 28, 4, ['volcanic'], { read: false }),
+      ...group('glass', 30, 1, ['brittle'], { read: false }),
+    ]
+    const unknown = updateAtlas(first, [...library, ...loose]).lands.filter((land) => land.kind === 'unknown')
+    expect(unknown).toHaveLength(1)
+    expect(unknown[0]?.name).toBe('The Unknown')
+    expect([...unknown[0]!.bookIds].sort()).toEqual(loose.map((book) => book.id).sort())
+  })
 })
 
 describe('updateAtlas', () => {
