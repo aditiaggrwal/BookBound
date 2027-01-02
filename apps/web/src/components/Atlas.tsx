@@ -6,17 +6,22 @@ const STAGE_RATIO = 6 / 5
 type Spot = { x: number; y: number; size: number }
 type Spots = Map<string, Spot>
 
-const MAX_ISLAND = 36
-const MIN_ISLAND = 15
+const MAX_ISLAND = 26
+const MIN_ISLAND = 12
+// Open water kept between the map's border and everything on it, in percent of each side.
+const MARGIN = 2
+
+type Stage = { width: number; ratio: number }
 
 // Islands grow into the sea around them, as in a hand-drawn map: each takes most of the gap to its nearest
 // neighbour, and the land with the most books read is a little bigger still. Sizes are in percent of the map's
 // width; `ratio` (width / height) turns vertical gaps into the same units.
-function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): Spots {
+function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], stage: Stage): Spots {
+  const { ratio } = stage
   const most = Math.max(1, ...lands.map((land) => land.count))
   const all = [
-    ...lands.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.84 + 0.16 * Math.sqrt(land.count / most), unknown: false })),
-    ...unknown.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.8, unknown: true })),
+    ...lands.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.84 + 0.16 * Math.sqrt(land.count / most), unknown: false, label: labelSize(land.name, stage) })),
+    ...unknown.map((land) => ({ id: land.id, x: land.x, y: land.y, weight: 0.8, unknown: true, label: unknownSize(stage) })),
   ]
   settle(all, ratio)
   const spots: Spots = new Map()
@@ -25,8 +30,12 @@ function spotsFor(lands: AtlasLand[], unknown: AtlasUnknown[], ratio: number): S
       60,
       ...all.filter((other) => other.id !== item.id).map((other) => Math.hypot(other.x - item.x, (other.y - item.y) / ratio)),
     )
-    const size = clamp(gap * 1.1 * item.weight, MIN_ISLAND, item.unknown ? 26 : MAX_ISLAND)
-    spots.set(item.id, { x: item.x, y: item.y, size })
+    const size = clamp(gap * 0.86 * item.weight, MIN_ISLAND, item.unknown ? 20 : MAX_ISLAND)
+    // The whole picture and the label under it stay inside the border.
+    const tall = size * ratio
+    const across = Math.max(size, item.label.width) / 2 + MARGIN
+    const below = Math.max(tall / 2, tall * ((item.unknown ? UNKNOWN_LABEL_AT : LABEL_AT) - 0.5) + item.label.height) + MARGIN
+    spots.set(item.id, { x: clamp(item.x, across, 100 - across), y: clamp(item.y, tall / 2 + MARGIN, 100 - below), size })
   }
   return spots
 }
@@ -40,8 +49,12 @@ const UNKNOWN_GAP = 24
 // Nearer than this down the map, in percent of its height, two lands must also sit this far apart across it.
 const STACK_DROP = 30
 const STACK_ASIDE = 16
+// The space between one label and the next, and how far apart two islands in a column sit besides the upper one's
+// label: most of a picture, and the cover pin that may stand on the lower one. Both in percent.
+const LABEL_GAP = 2
+const ROW = 12
 
-type Placed = { id: string; x: number; y: number; unknown: boolean }
+type Placed = { id: string; x: number; y: number; unknown: boolean; label: { width: number; height: number } }
 
 // Stored positions come from a fixed set of slots, and Unknown lands are squeezed into whichever slot was free,
 // often hard against a neighbour. Before drawing, each Unknown moves to the most open water near its slot,
@@ -64,8 +77,8 @@ function settle(items: Placed[], ratio: number) {
   for (const item of fog) {
     // The nearest spot with room for it; failing that, the roomiest.
     let best = { x: item.x, y: item.y, roomy: false, score: -Infinity }
-    for (let x = 10; x <= 90; x += 2) {
-      for (let y = 12; y <= 88; y += 2) {
+    for (let x = 11; x <= 89; x += 2) {
+      for (let y = 12; y <= 86; y += 2) {
         const clearance = Math.min(gap({ x, y }, ROSE) - ROSE.r + LAND_GAP / 2, ...placed.map((other) => gap({ x, y }, other)))
         const roomy = clearance >= UNKNOWN_GAP
         const score = roomy ? -gap({ x, y }, item) : clearance
@@ -76,7 +89,7 @@ function settle(items: Placed[], ratio: number) {
     item.y = best.y
     placed.push(best)
   }
-  for (let round = 0; round < 40; round += 1) {
+  for (let round = 0; round < 160; round += 1) {
     let moved = false
     for (let a = 0; a < items.length; a += 1) {
       for (let b = a + 1; b < items.length; b += 1) {
@@ -86,13 +99,30 @@ function settle(items: Placed[], ratio: number) {
         const dx = two.x - one.x
         const dy = (two.y - one.y) / ratio
         const now = Math.hypot(dx, dy) || 0.01
-        if (now >= want) continue
-        const push = (want - now) / 2
-        one.x -= (dx / now) * push
-        one.y -= (dy / now) * push * ratio
-        two.x += (dx / now) * push
-        two.y += (dy / now) * push * ratio
-        moved = true
+        if (now < want) {
+          const push = (want - now) / 2
+          one.x -= (dx / now) * push
+          one.y -= (dy / now) * push * ratio
+          two.x += (dx / now) * push
+          two.y += (dy / now) * push * ratio
+          moved = true
+        }
+        // Labels are wide and short, so a name also needs room beside its neighbour's, or a full row of its own.
+        const upper = one.y <= two.y ? one : two
+        const acrossShort = (one.label.width + two.label.width) / 2 + LABEL_GAP - Math.abs(two.x - one.x)
+        const downShort = ROW * ratio + (upper.unknown ? 0 : upper.label.height) + LABEL_GAP - Math.abs(two.y - one.y)
+        if (acrossShort > 0.1 && downShort > 0.1) {
+          if (acrossShort < downShort / ratio) {
+            const push = ((two.x >= one.x ? 1 : -1) * acrossShort) / 2
+            one.x -= push
+            two.x += push
+          } else {
+            const push = ((two.y >= one.y ? 1 : -1) * downShort) / 2
+            one.y -= push
+            two.y += push
+          }
+          moved = true
+        }
       }
       const item = items[a]!
       const fromRose = gap(item, ROSE)
@@ -105,8 +135,8 @@ function settle(items: Placed[], ratio: number) {
       }
     }
     for (const item of items) {
-      item.x = clamp(item.x, 9, 91)
-      item.y = clamp(item.y, 11, 89)
+      item.x = clamp(item.x, 11, 89)
+      item.y = clamp(item.y, 12, 86)
     }
     if (!moved) break
   }
@@ -219,7 +249,7 @@ export function Atlas({
   onSelectBook: (bookId: string, routeId: string) => void
 }) {
   const frame = useRef<HTMLDivElement>(null)
-  const [stage, setStage] = useState({ width: 0, ratio: STAGE_RATIO })
+  const [stage, setStage] = useState<Stage>({ width: 0, ratio: STAGE_RATIO })
   const { ratio } = stage
   useEffect(() => {
     const el = frame.current
@@ -235,10 +265,10 @@ export function Atlas({
     return () => observer.disconnect()
   }, [])
   const selectedLink = links.find((link) => link.id === selectedLinkId) ?? null
-  const spots = spotsFor(lands, unknown, ratio)
+  const spots = spotsFor(lands, unknown, stage)
   const labels = [
-    ...lands.map((land) => labelBox(land, spots.get(land.id)!, stage.width, ratio)),
-    ...unknown.map((land) => unknownBox(spots.get(land.id)!, ratio)),
+    ...lands.map((land) => labelBox(land.name, spots.get(land.id)!, stage)),
+    ...unknown.map((land) => unknownBox(spots.get(land.id)!, stage)),
   ]
   const drawn = links
     .map((link) => {
@@ -494,9 +524,9 @@ function Island({
             selected ? 'border-[#e9c48c]/70 bg-[#0e1726]/85 shadow-[0_0_18px_rgba(233,196,140,0.3)]' : 'border-[#c9d2dc]/15 bg-[#0e1726]/60 group-hover:border-[#c9d2dc]/40 group-hover:bg-[#0e1726]/75'
           }`}
         >
-          <span className="w-min font-serif text-[13px] leading-[1.15] text-[#f4f7fb] sm:w-auto sm:text-xs sm:leading-tight xl:text-[15px] min-[87.5rem]:text-[17px]">{name.replace(' & ', '\u00a0& ')}</span>
+          <span className="w-min font-serif text-[12px] leading-[1.15] text-[#f4f7fb] sm:w-auto sm:text-[13px] sm:leading-tight xl:text-[14px] min-[87.5rem]:text-[15px]">{name.replace(' & ', '\u00a0& ')}</span>
           {/* A phone has room for the names only; the counts are in the panel an island opens. */}
-          <span className="hidden items-center gap-1 text-xs leading-none text-[#c9d2dc]/90 sm:flex">
+          <span className="hidden items-center gap-1 text-[12px] leading-none text-[#c9d2dc]/90 sm:flex">
             <OpenBook />
             {count} read{unread > 0 ? <span className="text-[#93a3b5]">· {unread} to read</span> : null}
             {bridges > 0 ? (
@@ -549,9 +579,9 @@ function FogLand({
           <span className="unknown-cloud" aria-hidden="true" />
         </span>
         <span aria-hidden="true" className="unknown-label absolute inset-x-0 top-[22%] flex flex-col items-center text-center font-serif text-[#c9d2dc]">
-          <span className="text-[2.6rem] leading-none text-[#b5bfcc]/90">?</span>
-          <span className="mt-3 hidden whitespace-nowrap text-base sm:block">The Unknown</span>
-          <span className="mt-1 hidden text-[15px] tracking-[0.2em] sm:block">???</span>
+          <span className="text-[1.9rem] leading-none sm:text-[2.1rem] text-[#b5bfcc]/90">?</span>
+          <span className="mt-2 hidden whitespace-nowrap text-[14px] sm:block">The Unknown</span>
+          <span className="mt-0.5 hidden text-[13px] tracking-[0.2em] sm:block">???</span>
         </span>
       </button>
     </li>
@@ -584,41 +614,44 @@ function Ship({
 
 // How far down its picture an island's label starts. Every picture has its front shore at 80%.
 const LABEL_AT = 0.83
-// The lowest a label may start, in percent of the map's height, so it stays whole.
-const LABEL_FLOOR = 92
 
-// Islands may run a little off the top and sides of the map, but never more than a sliver; at the bottom they leave
-// room for their label.
-function placeFor(anchor: Spot, ratio: number) {
-  const width = anchor.size
-  const height = width * ratio
-  return {
-    top: clamp(anchor.y - height / 2, -height * 0.08, LABEL_FLOOR - height * LABEL_AT),
-    left: clamp(anchor.x - width / 2, -width * 0.08, 100 - width * 0.92),
-    width,
-  }
+// Where an island's square picture goes. spotsFor has already kept it inside the border.
+function placeFor(spot: Spot, ratio: number) {
+  return { top: spot.y - (spot.size * ratio) / 2, left: spot.x - spot.size / 2, width: spot.size }
 }
 
-// Roughly where an island's label lies, in percent of the map, with a little water around it. On a phone the name
-// wraps onto two lines and stands alone; elsewhere the counts sit under it.
-function labelBox(land: AtlasLand, spot: Spot, stageWidth: number, ratio: number): Box {
-  const place = placeFor(spot, ratio)
-  const stageHeight = stageWidth / ratio
-  const phone = stageWidth < 600
-  const width = phone ? 88 : Math.max(168, land.name.length * 9.6 + 28)
-  const height = phone ? 38 : 52
-  const middle = place.left + place.width / 2
-  const top = place.top + place.width * ratio * LABEL_AT
-  const halfAcross = stageWidth > 0 ? (width / 2 / stageWidth) * 100 : 0
-  const down = stageHeight > 0 ? (height / stageHeight) * 100 : 0
-  return { left: middle - halfAcross, right: middle + halfAcross, top: top - 1, bottom: top + down }
+// About how much of the map an island's label takes up, in percent. On a phone the name wraps onto two lines and
+// stands alone; elsewhere the counts sit under it.
+function labelSize(name: string, { width, ratio }: Stage) {
+  if (width === 0) return { width: 0, height: 0 }
+  const phone = width < 600
+  const across = phone ? 80 : Math.max(154, name.length * 8.4 + 24)
+  const down = phone ? 35 : 44
+  return { width: (across / width) * 100, height: (down / (width / ratio)) * 100 }
 }
 
-// The question mark and name across the upper half of an Unknown land.
-function unknownBox(spot: Spot, ratio: number): Box {
-  const place = placeFor(spot, ratio)
-  const height = place.width * ratio
-  return { left: place.left + place.width * 0.25, right: place.left + place.width * 0.75, top: place.top + height * 0.2, bottom: place.top + height * 0.72 }
+// Roughly where an island's label lies, with a little water around it.
+function labelBox(name: string, spot: Spot, stage: Stage): Box {
+  const label = labelSize(name, stage)
+  const top = placeFor(spot, stage.ratio).top + spot.size * stage.ratio * LABEL_AT
+  return { left: spot.x - label.width / 2 - 1, right: spot.x + label.width / 2 + 1, top: top - 1, bottom: top + label.height + 0.5 }
+}
+
+// How far down its picture an Unknown land's question mark starts.
+const UNKNOWN_LABEL_AT = 0.2
+
+// The question mark on an Unknown land, with its name and ??? beneath except on a phone. The text keeps its size
+// however small the land is drawn.
+function unknownSize({ width, ratio }: Stage) {
+  if (width === 0) return { width: 0, height: 0 }
+  const phone = width < 600
+  return { width: ((phone ? 36 : 116) / width) * 100, height: ((phone ? 36 : 96) / (width / ratio)) * 100 }
+}
+
+function unknownBox(spot: Spot, stage: Stage): Box {
+  const text = unknownSize(stage)
+  const top = placeFor(spot, stage.ratio).top + spot.size * stage.ratio * UNKNOWN_LABEL_AT
+  return { left: spot.x - text.width / 2, right: spot.x + text.width / 2, top, bottom: top + text.height }
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -746,8 +779,8 @@ function routeGeometry(spots: Spots, route: AtlasRoute, ratio: number, labels: B
   const end = to ? pin(to) : offshore(start)
   const bow = Math.min(12, Math.hypot(end.x - start.x, end.y - start.y) * 0.22)
   const midY = (start.y + end.y) / 2
-  const control = bendAround(start, end, midY < 48 ? bow : -bow, labels)
-  return { d: `M ${start.x} ${start.y} Q ${control.x} ${control.y} ${end.x} ${end.y}`, start, end }
+  const [one, two] = bendAround(start, end, midY < 48 ? bow : -bow, labels)
+  return { d: `M ${start.x} ${start.y} C ${one.x} ${one.y} ${two.x} ${two.y} ${end.x} ${end.y}`, start, end }
 }
 
 const SHIPS = ['/atlas/ship-b.png', '/atlas/ship-c.png', '/atlas/ship-a.png']
